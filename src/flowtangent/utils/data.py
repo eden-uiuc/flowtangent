@@ -22,7 +22,7 @@ from beartype.typing import Callable
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Optional, Union, Sequence
 from collections.abc import Sequence
 
 import dask.array as da
@@ -195,7 +195,7 @@ class SlicedDataLoader:
         return len(self.dataloader)
 
 
-def slice_data(data: Any, split_indices: Union[int, list[int]], chunk_idx: int, slice_output:bool=False) -> Any:
+def slice_data(data: Any, split_indices: Union[int, Sequence[int]], chunk_idx: int, slice_output:bool=False) -> Any:
     """Selects a feature chunk from arrays or wraps a loader to slice its batches.
 
     Splits the final feature axis while preserving targets in an `(X, Y)` pair.

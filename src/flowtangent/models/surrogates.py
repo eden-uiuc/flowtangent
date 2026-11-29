@@ -1,9 +1,12 @@
 import abc
-from typing import List, Optional, TypeAlias, Union, Callable
+import math
+from typing import List, Optional, TypeAlias, Union, Literal, Sequence, Any
+from itertools import product, combinations
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
+import numpy as np
 from optax import Schedule
 
 from ..utils import Module, static_field, update
@@ -12,11 +15,60 @@ from ..utils.typing import _
 from .kernels import Kernel
 from .nn import TransformerBlock, train_model
 
-_loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader
 
+
+
+# --- Base State and Classes ---
+class SurrogateEvaluation(Module):
+    """The universal, strongly-typed return payload for all surrogates."""
+
+    mean: jax.Array = _
+    variance: Optional[jax.Array] = None
+    covariance: Optional[jax.Array] = None
+    samples: Optional[jax.Array] = None
+    derivative: Optional[jax.Array] = None
+
+    @property
+    def is_probabilistic(self) -> bool:
+        return self.variance is not None or self.samples is not None
+
+# --- Residual Loader for AdditiveSurrogate ---
+class _ResidualLoader:
+    """Re-iterable loader proxy that subtracts frozen prior surrogates per batch
+    while preserving `loader.dataset` and custom FlowTangent loader attributes.
+    """
+
+    def __init__(self, base_loader: Any, fitted_stages: Sequence["Surrogate"]):
+        self._base_loader = base_loader
+        frozen = tuple(fitted_stages)
+
+        @eqx.filter_jit
+        def compute_residual(x_b: jax.Array, y_b: jax.Array) -> jax.Array:
+            pred_sum = jnp.zeros_like(y_b)
+            for stage in frozen:
+                pred_sum = pred_sum + stage.predict(x_b, compute_derivatives=False).mean
+            return jax.lax.stop_gradient(y_b - pred_sum)
+
+        self._compute_residual = compute_residual
+
+    def __iter__(self):
+        for x_b, y_b in self._base_loader:
+            x_arr, y_arr = jnp.asarray(x_b), jnp.asarray(y_b)
+            if y_arr.ndim == 1:
+                y_arr = y_arr[:, None]
+            yield x_arr, self._compute_residual(x_arr, y_arr)
+
+    def __len__(self) -> int:
+        return len(self._base_loader)
+
+    def __getattr__(self, name: str) -> Any:
+        # Delegates .dataset, batch_size, sharding/device metadata, etc.
+        return getattr(self._base_loader, name)
+
+_loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader | _ResidualLoader
 
 # --- DataLoader Compatibility Helper ---
-def _get_full_XY(data: Union[tuple[jax.Array, jax.Array], _loader]) -> tuple[jax.Array, jax.Array]:
+def _get_full_XY(data: _loader) -> tuple[jax.Array, jax.Array]:
     r"""Collect feature and target arrays from paired training data.
 
     A loader is consumed for one iteration and its batches are concatenated in
@@ -50,35 +102,19 @@ def _get_full_XY(data: Union[tuple[jax.Array, jax.Array], _loader]) -> tuple[jax
         ValueError: If the loader yields no batches.
         TypeError: If batch array shapes are incompatible for concatenation.
     """
-    if hasattr(data, "dataset") and hasattr(data, "__iter__"):
-        X_list, Y_list = [], []
-        for batch in data:
-            X_list.append(batch[0])
-            Y_list.append(batch[1])
-        return jnp.concatenate(X_list, axis=0), jnp.concatenate(Y_list, axis=0)
-    return data[0], data[1]
-
-
-# --- Base State and Classes ---
-class SurrogateEvaluation(Module):
-    """The universal, strongly-typed return payload for all surrogates."""
-
-    means: jax.Array = _
-    variances: Optional[jax.Array] = None
-    covariance: Optional[jax.Array] = None
-    samples: Optional[jax.Array] = None
-    derivatives: Optional[jax.Array] = None
-
-    @property
-    def is_probabilistic(self) -> bool:
-        return self.variances is not None or self.samples is not None
-
-
+    X_list, Y_list = [], []
+    for batch in data:
+        X_list.append(batch[0])
+        Y_list.append(batch[1])
+    return jnp.concatenate(X_list, axis=0), jnp.concatenate(Y_list, axis=0)
 
 # ==========================================
 # Surrogate Base Classes
 # ==========================================
 class Surrogate(Module):
+
+    input_dim: int = _
+    output_dim: int = _
 
     @abc.abstractmethod
     def predict(self, x: jax.Array, compute_derivatives: bool = False) -> SurrogateEvaluation:
@@ -118,8 +154,13 @@ class Surrogate(Module):
     def __add__(self, other: "Surrogate") -> "Surrogate":
         if not isinstance(other, Surrogate):
             return NotImplemented
-
-        # Flatten nested combinations cleanly
+        left = self.surrogates if isinstance(self, AdditiveSurrogate) else [self]
+        right = other.surrogates if isinstance(other, AdditiveSurrogate) else [other]
+        return AdditiveSurrogate(left + right)
+    
+    def __or__(self, other: "Surrogate") -> "Surrogate":
+        if not isinstance(other, Surrogate):
+            return NotImplemented
         left = self.surrogates if isinstance(self, CompositeSurrogate) else [self]
         right = other.surrogates if isinstance(other, CompositeSurrogate) else [other]
 
@@ -156,103 +197,296 @@ class CompositeSurrogate(Surrogate):
         new_surrogates = []
         for i, s in enumerate(self.surrogates):
             sliced_data = slice_data(data, self._output_splits, i, True)
-            new_surrogates.append(s.fit(sliced_data, **kwargs)[0])
+            new_surrogates.append(s.fit(sliced_data, **kwargs))
 
         return update(self, "surrogates", new_surrogates)
 
+class AdditiveSurrogate(Surrogate):
 
+    surrogates: list[Surrogate] = _
+
+    def __init__(self, surrogates: list[Surrogate], **kwargs):
+        if not surrogates:
+            raise ValueError("AdditiveSurrogate requires at least one surrogate.")
+
+        in_dim = surrogates[0].input_dim
+        out_dim = surrogates[0].output_dim
+        for s in surrogates[1:]:
+            if s.input_dim != in_dim or s.output_dim != out_dim:
+                raise ValueError(
+                    f"All surrogates in AdditiveSurrogate must match shape ({in_dim} -> {out_dim}), "
+                    f"got ({s.input_dim} -> {s.output_dim})."
+                )
+
+        self.surrogates = surrogates
+        self.input_dim = in_dim
+        self.output_dim = out_dim
+
+        super().__init__(**kwargs)
+
+    @staticmethod
+    def _make_residual_data(
+        data: "_loader", fitted_stages: list["Surrogate"]
+    ) -> _loader:
+        """Return residual (X, R) tuple for array inputs or _ResidualLoader for loaders."""
+        if not fitted_stages:
+            return data
+        return _ResidualLoader(data, fitted_stages)
+
+    @staticmethod
+    def _compute_target_stats(data: _loader, output_dim: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
+        """Streaming Welford pass to compute (mean, std) of residual targets."""
+        mean = jnp.zeros(output_dim)
+        m2 = jnp.zeros(output_dim)
+        n_seen = 0.0
+
+        for _, y_b in data:
+            y_arr = jnp.asarray(y_b)
+            if y_arr.ndim == 1:
+                y_arr = y_arr[:, None]
+            b_sz = float(y_arr.shape[0])
+            n_new = n_seen + b_sz
+            b_mean = jnp.mean(y_arr, axis=0)
+            b_m2 = jnp.sum((y_arr - b_mean) ** 2, axis=0)
+            delta = b_mean - mean
+            mean = mean + delta * (b_sz / n_new)
+            m2 = m2 + b_m2 + (delta**2) * (n_seen * b_sz / n_new)
+            n_seen = n_new
+
+        std = jnp.sqrt(m2 / jnp.maximum(n_seen, 1.0))
+        std = jnp.where(std > 1e-12, std, 1.0)
+        return tuple(np.asarray(mean).tolist()), tuple(np.asarray(std).tolist())
+
+    def predict(self, x: jax.Array, compute_derivatives: bool = False) -> "SurrogateEvaluation":
+        y_parts = [s.predict(x, compute_derivatives=compute_derivatives) for s in self.surrogates]
+        # Sums mean, variance, and derivatives leaf-wise (preserves None when compute_derivatives=False)
+        return jax.tree_util.tree_map(lambda *leaves: sum(leaves), *y_parts)
+
+    def fit(
+        self,
+        data: "_loader",
+        stage_kwargs: Sequence[dict[str, Any]] | None = None,
+        auto_scale_residuals: bool = True,
+        **kwargs,
+    ) -> "AdditiveSurrogate":
+        """Fit surrogates sequentially, with stage k fitting y - sum_{j < k} s_j(x).
+
+        Args:
+            data: Base training loader or (X, Y) tuple.
+            stage_kwargs: Optional per-surrogate kwargs list overriding shared `kwargs`.
+            auto_scale_residuals: If True, updates `scale_mean` and `scale_std` on
+                later stages (such as SVGPSurrogate) to match the residual variance.
+            **kwargs: Shared training kwargs forwarded to every stage's `.fit()`.
+        """
+        if stage_kwargs is not None and len(stage_kwargs) != len(self.surrogates):
+            raise ValueError("Length of stage_kwargs must match number of surrogates.")
+
+        fitted_surrogates: list[Surrogate] = []
+        for idx, s in enumerate(self.surrogates):
+            stage_data = self._make_residual_data(data, fitted_surrogates)
+
+            # Rescale normalized surrogates (like SVGP) to the residual amplitude
+            if idx > 0 and auto_scale_residuals and hasattr(s, "scale_mean") and hasattr(s, "scale_std"):
+                r_mean, r_std = self._compute_target_stats(stage_data, self.output_dim)
+                s = eqx.tree_at(lambda m: (m.scale_mean, m.scale_std), s, (r_mean, r_std))
+
+            merged_kw = {**kwargs, **(stage_kwargs[idx] if stage_kwargs is not None else {})}
+            fitted_surrogates.append(s.fit(stage_data, **merged_kw)) # type: ignore
+
+        return update(self, "surrogates", fitted_surrogates)
+    
 # ==========================================
 # Classical & Statistical Surrogates
 # ==========================================
 
+# Type hint for PCE basis
+PolyKind = Literal["hermite", "legendre", "algebraic_legendre"]
 
-class PolynomialChaosSurrogate(Surrogate):
-    weights: eqx.nn.Linear = _
-    degree: int = _
+class PolynomialChaos(Surrogate):
 
-    def __init__(self, key, input_dim: int, output_dim: int, degree: int = 3):
-        self.degree = degree
-        poly_features = input_dim * degree
-        self.weights = eqx.nn.Linear(poly_features, output_dim, use_bias=True, key=key)
+    max_degree: int = static_field(3)
+    q_norm: float = static_field(1.0)
+    poly_type: PolyKind | Sequence[PolyKind] = static_field("hermite")
+    ridge: float = static_field(1e-6)
 
-    def _polynomial_basis(self, x):
-        bases = [x**d for d in range(1, self.degree + 1)]
-        return jnp.concatenate(bases, axis=-1)
+    _coefficients: jax.Array = _
+    _input_shifts: jax.Array = _
+    _input_scale: jax.Array = _
+    _multi_indices: jax.Array = _
+    _factor_slots: jax.Array = _
 
-    def _internal_predict(self, x):
-        poly_x = self._polynomial_basis(x)
-        return self.weights(poly_x)
+    def __init__(
+            self,
+            input_dim: int,
+            output_dim: int,
+            max_degree: int = 3,
+            q_norm: float = 1.0,
+            poly_type: PolyKind | Sequence[PolyKind] = "hermite",
+            ridge: float = 1e-6,
+        ):
 
-    def predict(self, x, compute_derivatives=False):
-        means = self._internal_predict(x)
-        preds = SurrogateEvaluation(means=means)
-        if compute_derivatives:
-            preds = eqx.tree_at(
-                lambda p: p.derivatives, preds, jax.jacrev(self._internal_predict)(x), is_leaf=lambda x: x is None
-            )
-        return preds
+        if isinstance(poly_type, str):
+            poly_tuple = tuple([poly_type] * input_dim)
+        else:
+            poly_tuple = tuple(poly_type)
+            if len(poly_tuple) != input_dim:
+                raise ValueError(f"Expected {input_dim} poly_type entries, got {len(poly_tuple)}.")
+
+        self.input_dim = input_dim
+        self.output_dim = output_dim
+        
+        self.max_degree = max_degree
+        self.q_norm = q_norm
+        self.poly_type = poly_type
+        self.ridge: float = ridge
+
+        multi_idx_np, slots_np = self._truncate_basis(input_dim, max_degree, q_norm)
+        n_basis = multi_idx_np.shape[0]
+
+        self._multi_indices = jnp.asarray(multi_idx_np, dtype=jnp.int32)
+        self._factor_slots = jnp.asarray(slots_np, dtype=jnp.int32)
+        self._coefficients = jnp.zeros((n_basis, output_dim))
+
+    @property
+    def n_basis(self) -> int:
+        return self._coefficients.shape[0]
+
+    @staticmethod
+    def _truncate_basis(
+        input_dim: int,
+        max_degree: int,
+        q_norm: float,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        r"""
+        Determines which feature combinations to keep based on hyberbolic truncation with max degree
+        $p$ and truncation factor $q$.
+
+        ### Mathematical Formulation
+        $\left(\sum_{i=1}^{d}{\alpha_i^q}\right)^{1/q}\leq p \quad \text{for}\; 0 < q \leq 1 $.
+
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]:
+                Multi-indices (p, d) and compressed flat gather slots (p, max(p, 1)).
+        """
+        n_slots = max(max_degree, 1)
+        stride = max_degree + 1
+        q_limit = (max_degree**q_norm) + 1e-9
+
+        multi_indices = [np.zeros(input_dim, dtype=np.int32)]
+        factor_slots = [np.zeros(n_slots, dtype=np.int32)]  # Slot 0 -> uni_polys[0, 0] == 1.0
+
+        max_active = min(max_degree, input_dim)
+        for k in range(1, max_active + 1):
+            # Find valid positive degree tuples of length k before iterating over dimensions
+            valid_degs = [
+                degs
+                for degs in product(range(1, max_degree + 1), repeat=k)
+                if sum(degs) <= max_degree and sum(d**q_norm for d in degs) <= q_limit
+            ]
+            if not valid_degs:
+                continue
+
+            for dims in combinations(range(input_dim), k):
+                for degs in valid_degs:
+                    alpha = np.zeros(input_dim, dtype=np.int32)
+                    slots = np.zeros(n_slots, dtype=np.int32)
+                    for slot_idx, (dim, deg) in enumerate(zip(dims, degs)):
+                        alpha[dim] = deg
+                        slots[slot_idx] = dim * stride + deg
+                    multi_indices.append(alpha)
+                    factor_slots.append(slots)
+
+        return np.stack(multi_indices, axis=0), np.stack(factor_slots, axis=0)
+
+    def _orthonormal_1d(self, z: jax.Array) -> jax.Array:
+        """Evaluate 1D basis on latent z of shape (D,); unrolled at trace time."""
+        uses_hermite = set(self.poly_type) == {"hermite"}
+        uses_legendre_only = set(self.poly_type).issubset({"legendre", "algebraic_legendre"})
+
+        # Map algebraic_bounded latent coords back to (-1, 1) where configured
+        alg_mask = jnp.array([pt == "algebraic_legendre" for pt in self.poly_type])
+        u = jnp.where(alg_mask, z / jnp.sqrt(1.0 + z**2), z)
+
+        def eval_legendre(arg: jax.Array) -> jax.Array:
+            polys = [jnp.ones_like(arg)]
+            if self.max_degree >= 1:
+                p_prev2, p_prev1 = jnp.ones_like(arg), arg
+                polys.append(math.sqrt(3.0) * p_prev1)
+                for n in range(2, self.max_degree + 1):
+                    p_curr = ((2 * n - 1) * arg * p_prev1 - (n - 1) * p_prev2) / n
+                    polys.append(math.sqrt(2.0 * n + 1.0) * p_curr)
+                    p_prev2, p_prev1 = p_prev1, p_curr
+            return jnp.stack(polys, axis=-1)
+
+        def eval_hermite(arg: jax.Array) -> jax.Array:
+            polys = [jnp.ones_like(arg)]
+            if self.max_degree >= 1:
+                h_prev2, h_prev1 = jnp.ones_like(arg), arg
+                polys.append(h_prev1)
+                for n in range(2, self.max_degree + 1):
+                    h_curr = arg * h_prev1 - (n - 1) * h_prev2
+                    polys.append(h_curr / math.sqrt(math.factorial(n)))
+                    h_prev2, h_prev1 = h_prev1, h_curr
+            return jnp.stack(polys, axis=-1)
+
+        if uses_hermite:
+            return eval_hermite(z)
+        if uses_legendre_only:
+            return eval_legendre(u)
+
+        # Mixed ScalingManifold encodings across dimensions (resolved statically in mask)
+        herm_mask = jnp.array([pt == "hermite" for pt in self.poly_type])[:, None]
+        return jnp.where(herm_mask, eval_hermite(z), eval_legendre(u))
+
+    def _eval_basis_single(self, z: jax.Array) -> jax.Array:
+        flat_uni = self._orthonormal_1d(z).reshape(-1)
+        return jnp.prod(flat_uni[self._factor_slots], axis=-1)
+
+    def _predict_single(self, z: jax.Array) -> jax.Array:
+        return self._eval_basis_single(z) @ self._coefficients
+
+    def predict(
+        self, x: jax.Array, compute_derivatives: bool = False
+    ) -> "SurrogateEvaluation":
+
+        mean = jax.vmap(self._predict_single)(x)
+        derivatives = jax.vmap(jax.jacrev(self._predict_single))(x) if compute_derivatives else None
+
+        return SurrogateEvaluation(
+            mean=mean,
+            derivative=derivatives
+        )
 
     def fit(
         self,
-        data: _loader,
-        learning_rate: float = 1e-2,
-        epochs: int = 500,
+        data: "_loader",
         **kwargs,
-    ) -> tuple:
-        r"""Fit polynomial-basis coefficients by minimizing mean squared error.
+    ) -> "PolynomialChaos":
+        @eqx.filter_jit
+        def accumulate_batch(
+            m: PolynomialChaos, G: jax.Array, R: jax.Array, n_seen: jax.Array, z_b: jax.Array, y_b: jax.Array
+        ):
+            psi_b = jax.vmap(m._eval_basis_single)(z_b)
+            b_sz = jnp.asarray(z_b.shape[0], dtype=G.dtype)
+            n_new = n_seen + b_sz
+            weight = b_sz / n_new
 
-        The current parameters provide the starting point for Adam training.
-        Training returns a fitted model without modifying this instance.
+            G_next = G + weight * ((psi_b.T @ psi_b) / b_sz - G)
+            R_next = R + weight * ((psi_b.T @ y_b) / b_sz - R)
+            return G_next, R_next, n_new
 
-        ### Mathematical Formulation
-        $L = mean((Y-f_\theta(X))^2)$, where the basis uses elementwise powers
-        from one through the configured degree.
+        P = self.n_basis
+        G = jnp.zeros((P, P))
+        R = jnp.zeros((P, self.output_dim))
+        n_seen = jnp.asarray(0.0)
 
-        ### Process Architecture
-        Apply Adam updates once per loader batch per epoch, or once per epoch for array pairs.
+        for z_b, y_b in data:
+            G, R, n_seen = accumulate_batch(self, G, R, n_seen, z_b, y_b)
 
-        ### Usage Example
-        ```python
-        import jax
-        import jax.numpy as jnp
-        from flowtangent.models.surrogates import (
-            PolynomialChaosSurrogate,
-        )
-
-        model = PolynomialChaosSurrogate(
-            jax.random.PRNGKey(0), 1, 1
-        )
-        fitted = model.fit(
-            (jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1
-        )
-        ```
-
-        Args:
-            data (tuple[jax.Array, jax.Array] | DataLoader | LatentDataLoader):
-                2D feature and target arrays `(N, D)` and `(N, O)`, or a loader yielding
-                such batches.
-            learning_rate (float): Adam step size. Defaults to `1e-2`.
-            epochs (int): Number of passes over the data. Defaults to `500`;
-                a nonpositive count performs no updates.
-            **kwargs (Any): Ignored.
-
-        Returns:
-            PolynomialChaosSurrogate: Model after training; returns the original instance if
-                no updates run. Loader and training errors propagate.
-
-        Raises:
-            TypeError: If target and prediction shapes cannot broadcast in the loss.
-            ValueError: If incompatible loss shapes have different numbers of dimensions.
-            jaxtyping.TypeCheckError: If arguments violate the method annotations.
-        """
-
-        def loss_fn(model, batch):
-            x_batch, y_batch = batch
-
-            preds = jax.vmap(model._internal_predict)(x_batch)
-            return jnp.mean((y_batch - preds) ** 2), {}
-
-        return train_model(self, data, loss_fn, learning_rate, epochs)
+        G_reg = G + ridge * jnp.eye(P, dtype=G.dtype)
+        coeffs = jax.scipy.linalg.solve(G_reg, R, assume_a="pos")
+        return eqx.tree_at(lambda m: m._coefficients, self, coeffs)
 
 
 class InverseDistanceWeighting(Surrogate):
@@ -273,7 +507,7 @@ class InverseDistanceWeighting(Surrogate):
 
     def predict(self, x, compute_derivatives=False):
         means = self._internal_predict(x)
-        preds = SurrogateEvaluation(means=means)
+        preds = SurrogateEvaluation(mean=means)
         if compute_derivatives:
             preds = eqx.tree_at(
                 lambda p: p.derivatives, preds, jax.jacrev(self._internal_predict)(x), is_leaf=lambda x: x is None
@@ -340,7 +574,7 @@ class RadialBasisFunction(Surrogate):
 
     def predict(self, x, compute_derivatives=False):
         means = self._internal_predict(x)
-        preds = SurrogateEvaluation(means=means)
+        preds = SurrogateEvaluation(mean=means)
         if compute_derivatives:
             preds = eqx.tree_at(
                 lambda p: p.derivatives, preds, jax.jacrev(self._internal_predict)(x), is_leaf=lambda x: x is None
@@ -489,7 +723,7 @@ class SVGPR(Surrogate):
         phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self._scale_mean)
         phys_var = norm_var * (jnp.asarray(self.scale_std)**2)
 
-        return SurrogateEvaluation(means=phys_means, variances=phys_var)
+        return SurrogateEvaluation(mean=phys_means, variance=phys_var)
 
     def fit(
         self,
@@ -538,8 +772,6 @@ class SVGPR(Surrogate):
             }
         
         return train_model(self, train_data=data, loss_fn=loss_fn, learning_rate=learning_rate, epochs=epochs, **kwargs)
-
-
 
 class MAPSGPR(Surrogate):
 
@@ -623,7 +855,7 @@ class MAPSGPR(Surrogate):
         phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self.scale_mean)
         phys_var = norm_var * (jnp.asarray(self.scale_std) ** 2)
         
-        return SurrogateEvaluation(means=phys_means, variances=phys_var)
+        return SurrogateEvaluation(mean=phys_means, variance=phys_var)
 
     def fit(
         self,
@@ -731,7 +963,7 @@ class MLPSurrogate(Surrogate):
 
     def predict(self, x, compute_derivatives=False):
         means = self._internal_predict(x)
-        preds = SurrogateEvaluation(means=means)
+        preds = SurrogateEvaluation(mean=means)
         if compute_derivatives:
             preds = eqx.tree_at(
                 lambda p: p.derivatives, preds, jax.jacrev(self._internal_predict)(x), is_leaf=lambda x: x is None
@@ -828,7 +1060,7 @@ class TransformerSurrogate(Surrogate):
 
     def predict(self, x, compute_derivatives=False):
         means = self._internal_predict(x)
-        preds = SurrogateEvaluation(means=means)
+        preds = SurrogateEvaluation(mean=means)
         if compute_derivatives:
             preds = eqx.tree_at(
                 lambda p: p.derivatives, preds, jax.jacrev(self._internal_predict)(x), is_leaf=lambda x: x is None
@@ -913,7 +1145,7 @@ class DeepEnsembleSurrogate(Surrogate):
         means = jnp.mean(samples, axis=0)
         variances = jnp.var(samples, axis=0)
 
-        preds = SurrogateEvaluation(means=means, variances=variances, samples=samples)
+        preds = SurrogateEvaluation(mean=means, variance=variances, samples=samples)
         if compute_derivatives:
             mean_fn = lambda x_in: jnp.mean(self._internal_predict(x_in), axis=0)
             preds = eqx.tree_at(lambda p: p.derivatives, preds, jax.jacrev(mean_fn)(x), is_leaf=lambda x: x is None)
@@ -1000,7 +1232,7 @@ class MixtureOfExperts(Surrogate):
 
     def predict(self, x, compute_derivatives=False):
         means = self._internal_predict(x)
-        preds = SurrogateEvaluation(means=means)
+        preds = SurrogateEvaluation(mean=means)
         if compute_derivatives:
             preds = eqx.tree_at(
                 lambda p: p.derivatives, preds, jax.jacrev(self._internal_predict)(x), is_leaf=lambda x: x is None
@@ -1132,7 +1364,7 @@ class FourierNeuralOperator(Surrogate):
 
     def predict(self, x, compute_derivatives=False):
         means = self._internal_predict(x)
-        preds = SurrogateEvaluation(means=means)
+        preds = SurrogateEvaluation(mean=means)
         if compute_derivatives:
             preds = eqx.tree_at(
                 lambda p: p.derivatives, preds, jax.jacrev(self._internal_predict)(x), is_leaf=lambda n: n is None
@@ -1203,7 +1435,7 @@ class FourierNeuralOperator(Surrogate):
 __all__ = [
     "Surrogate",
     "SurrogateEvaluation",
-    "PolynomialChaosSurrogate",
+    "PolynomialChaos",
     "InverseDistanceWeighting",
     "RadialBasisFunction",
     "MAPSGPR",

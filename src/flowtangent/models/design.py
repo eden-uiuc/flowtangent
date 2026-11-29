@@ -405,7 +405,7 @@ class DesignSpace(Module):
             # Combine physical inputs and predicted outputs into a single dictionary
             full_dict = self.reconstruct(x_in)
             for i, p in enumerate(self.outputs):
-                full_dict[p.name] = preds.means[i]
+                full_dict[p.name] = preds.mean[i]
 
             residuals = {}
             for req in self.requirements:
@@ -417,7 +417,7 @@ class DesignSpace(Module):
         preds = self.evaluate(x)
         full_dict = self.reconstruct(x)
         for i, p in enumerate(self.outputs):
-            full_dict[p.name] = preds.means[i]
+            full_dict[p.name] = preds.mean[i]
 
         jacobians = jax.jacrev(_get_residuals)(x) if compute_derivatives else {}
 
@@ -786,7 +786,7 @@ class ActiveSpace(DesignSpace):
     def domain_trust(self, x: Optional[jax.Array] = None, method: str = "exponential_trust", **kwargs) -> jax.Array:
         preds = self.evaluate(x)
         trust_fn = getattr(opt_funcs, method)
-        return trust_fn(preds.variances, **kwargs)
+        return trust_fn(preds.variance, **kwargs)
 
     def evaluate_requirements(
         self, x: jax.Array, compute_derivatives: bool = False
@@ -798,8 +798,8 @@ class ActiveSpace(DesignSpace):
             full_means = self.reconstruct(x_in)
             full_vars = {}
             for i, p in enumerate(self.outputs):
-                full_means[p.name] = preds.means[i]
-                full_vars[p.name] = preds.variances[i]
+                full_means[p.name] = preds.mean[i]
+                full_vars[p.name] = preds.variance[i]
 
             res_dict = {}
             ll_dict = {}

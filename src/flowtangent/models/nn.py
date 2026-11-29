@@ -130,7 +130,7 @@ def train_model(
         # Live update (Notebook only)
         if logging_mode == "notebook" and (epoch + 1) % plot_every == 0:
             with fig.batch_update():
-                fig.data[0].y = tuple(epoch_metrics["loss"])
+                fig.data[0].y.append(epoch_metrics["loss"])
 
         if stop_fn is not None:
             if stop_fn(train_metrics, model):
@@ -139,11 +139,11 @@ def train_model(
     # 5. Terminal Fallback
     if logging_mode == "terminal":
         final_fig = go.Figure(go.Scatter(y=epoch_metrics["loss"], mode='lines', line=dict(color='#2563eb')))
-        final_fig.update_layout(title="SVGP Training Convergence", yaxis_type="log", template="plotly_white")
-        final_fig.write_html("svgp_convergence.html")
-        tqdm.write("Training complete. Convergence plot saved to 'svgp_convergence.html'")
+        final_fig.update_layout(title="Training Convergence", yaxis_type="log", template="plotly_white")
+        final_fig.write_html("convergence.html")
+        tqdm.write("Training complete. Convergence plot saved to 'convergence.html'")
 
-    return model, opt_state, train_loss, epoch_metrics
+    return model #, opt_state, train_loss, epoch_metrics
 
 
 class TransformerBlock(Module):
