@@ -483,7 +483,7 @@ class SVGPR(Surrogate):
 
         return means, var
 
-    def predict(slef, x, compute_derivatives=False):
+    def predict(self, x, compute_derivatives=False):
         norm_means, norm_var = self._predict_normalized(x)
 
         phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self._scale_mean)
@@ -541,7 +541,7 @@ class SVGPR(Surrogate):
 
 
 
-class MAPSGPR(Surrogate):
+class SGPR(Surrogate):
 
     name: str | None = "MAPSGPR"
     kernel: Kernel = _
@@ -572,7 +572,7 @@ class MAPSGPR(Surrogate):
             complexity_weight: float = 0.5,
             scale_mean: Optional[tuple] = None,
             scale_std: Optional[tuple] = None,
-            name: str | None = "SVGPSurrogate"
+            name: str | None = "SGPR"
         ):
         
         self.name = name
@@ -1206,7 +1206,7 @@ __all__ = [
     "PolynomialChaosSurrogate",
     "InverseDistanceWeighting",
     "RadialBasisFunction",
-    "MAPSGPR",
+    "SGPR",
     "SVGPR",
     "MLPSurrogate",
     "TransformerSurrogate",
