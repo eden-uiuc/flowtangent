@@ -376,21 +376,26 @@ class ScalingManifold(Manifold):
 
 
 class LinearPCA(Manifold):
-    """Classic Principal Component Analysis."""
+    """Classic Principal Component Analysis with optional variance whitening."""
+
+    whiten: bool = static_field(True)
 
     W_enc: jax.Array = _
     b_enc: jax.Array = _
     W_dec: jax.Array = _
     b_dec: jax.Array = _
 
-    def __init__(self, physical_dim: int, latent_dim: int):
+    def __init__(self, physical_dim: int, latent_dim: int, whiten: bool = True):
         self.input_dim = physical_dim
         self.latent_dim = latent_dim
+        self.whiten = whiten
 
         self.W_enc = jnp.zeros((latent_dim, physical_dim))
         self.b_enc = jnp.zeros((latent_dim,))
         self.W_dec = jnp.zeros((physical_dim, latent_dim))
         self.b_dec = jnp.zeros((physical_dim,))
+
+        self._eigenvalues = jnp.zeros((latent_dim,))
 
     def encode(self, x: Float[Array, " D"]) -> Float[Array, " L"]:
         return self.W_enc @ x + self.b_enc
@@ -398,7 +403,12 @@ class LinearPCA(Manifold):
     def decode(self, z: Float[Array, " L"]) -> Float[Array, " D"]:
         return self.W_dec @ z + self.b_dec
 
-    def fit(self, X: Union[Float[Array, "N D"], LoaderType], **kwargs) -> "LinearPCA":
+    def fit(
+        self,
+        X: Union[Float[Array, "N D"], LoaderType],
+        whiten_eps: float = 1e-12,
+        **kwargs,
+    ) -> "LinearPCA":
         X_full = _get_full_X(X)
 
         # Exact PCA via Eigendecomposition
@@ -408,16 +418,27 @@ class LinearPCA(Manifold):
 
         eigenvalues, eigenvectors = jnp.linalg.eigh(cov)
 
-        # Sort descending
+        # Sort descending and slice top L modes
         idx = jnp.argsort(eigenvalues)[::-1]
-        eigenvectors = eigenvectors[:, idx]
+        top_evals = eigenvalues[idx][: self.latent_dim]
+        top_evecs = eigenvectors[:, idx][:, : self.latent_dim]  # (D, L)
 
-        W_enc = eigenvectors[:, : self.latent_dim].T
+        if self.whiten:
+            std = jnp.sqrt(jnp.maximum(top_evals, whiten_eps))  # (L,)
+            W_enc = top_evecs.T / std[:, None]
+            W_dec = top_evecs * std[None, :]
+        else:
+            W_enc = top_evecs.T
+            W_dec = top_evecs
+
         b_enc = -W_enc @ mu
-        W_dec = eigenvectors[:, : self.latent_dim]
         b_dec = mu
 
-        return eqx.tree_at(lambda m: (m.W_enc, m.b_enc, m.W_dec, m.b_dec), self, (W_enc, b_enc, W_dec, b_dec))
+        return eqx.tree_at(
+            lambda m: (m.W_enc, m.b_enc, m.W_dec, m.b_dec),
+            self,
+            (W_enc, b_enc, W_dec, b_dec),
+        )
 
 
 class KernelPCA(Manifold):
