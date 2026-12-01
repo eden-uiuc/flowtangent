@@ -6,11 +6,13 @@
 #  IMPORT
 # ----------------------------------------------------------------------------------------------------------------------
 
-# 1. Early Boot (Must happen first)
-from .utils.backend import numerical_environment, initialize_jax_cache
+import importlib
+from typing import TYPE_CHECKING, Any
 
-numerical_environment()
-initialize_jax_cache()
+# 1. Early Boot (Must happen first)
+from ._boot import boot_environment, bind_lazy_exports
+
+boot_environment()
 
 # Framework Hoists
 from .core._state import State  # griffe: no-alias
@@ -18,97 +20,100 @@ from .core._component import Component  # griffe: no-alias
 from .core._systems import System, Aircraft  # griffe: no-alias
 from .core._processes import Process, ProcessStep, array_barrier  # griffe: no-alias
 
-# Utility Hoists
-from .utils import (
-    update,
-    TreePath,
-    ArraySlice,
-    field,
-    static_field,
-    method_field,
-    null_step,
-    Module,
-    configure_environment,
-)
+if TYPE_CHECKING:
+    
 
-# Data Hoists
-from .data import units
-from .components.airfoils import _data as airfoils, load_foil as load_airfoil  # griffe: no-alias
-from .components.energy.maps import _data as turbo_maps, load_map as load_turbo_map  # griffe: no-alias
-from .data import gases
+    # Utility Hoists
+    from .utils import (
+        update,
+        TreePath,
+        ArraySlice,
+        field,
+        static_field,
+        method_field,
+        null_step,
+        configure_environment,
+        Module,
+    )
 
-# Analysis hoists
-from .solve import (
-    BatchedAnalysis,
-    ImplicitAnalysis,
-    PACTAnalysis,
-    JacobianMap,
-    NumericalSettings,
-    AnalysisSettings,
-)
+    # Data Hoists
+    from .data import units
+    from .components.airfoils import _data as airfoils, load_foil as load_airfoil  # griffe: no-alias
+    from .components.energy.maps import _data as turbo_maps, load_map as load_turbo_map  # griffe: no-alias
+    from .data import gases
 
-from .opt import _funcs as opt_funcs  # griffe: no-alias
+    # Analysis hoists
+    from .solve import (
+        BatchedAnalysis,
+        ImplicitAnalysis,
+        PACTAnalysis,
+        JacobianMap,
+        NumericalSettings,
+        AnalysisSettings,
+    )
 
-from .components import Wing, Fuselage
+    from .opt import _funcs as opt_funcs  # griffe: no-alias
 
-# 4. Short-Name Namespace Routing
-from . import functional as F  # noqa: N812
-from . import components as comp
-from . import data
-from . import solve as solve
-from . import sim as sim
-from . import utils as utils
-from . import plots as plots
-from . import models
+    from .components import Wing, Fuselage
 
-from .core._settings import Settings
+    # 4. Short-Name Namespace Routing
+    from . import functional as F  # noqa: N812
+    from . import components as comp
+    from . import data
+    from . import solve as solve
+    from . import sim as sim
+    from . import utils as utils
+    from . import plots as plots
+    from . import models
 
-__all__ = [
-    # FlowTangent Classes
-    "Module",
-    "State",
-    "System",
-    "Settings",
-    "Aircraft",
-    "Settings",
-    "Component",
-    "Process",
-    "ProcessStep",
-    "TreePath",
-    "ArraySlice",
-    "JacobianMap",
-    "NumericalSettings",
-    "AnalysisSettings",
-    # Key utilities
-    "update",
-    "field",
-    "static_field",
-    "method_field",
-    "null_step",
-    "array_barrier",
-    "configure_environment",
-    "opt_funcs",
-    # Data sources
-    "units",
-    "airfoils",
-    "load_airfoil",
-    "turbo_maps",
-    "load_turbo_map",
-    "gases",
-    # Analyses
-    "BatchedAnalysis",
-    "ImplicitAnalysis",
-    "PACTAnalysis",
-    # Components
-    "Wing",
-    "Fuselage",
-    # Submodules
-    "F",
-    "comp",
-    "data",
-    "solve",
-    "sim",
-    "utils",
-    "plots",
-    "models"
-]
+    from .core._settings import Settings
+
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    # Submodule aliases
+    "F": (".functional", None),
+    "comp": (".components", None),
+    "data": (".data", None),
+    "solve": (".solve", None),
+    "sim": (".sim", None),
+    "utils": (".utils", None),
+    "plots": (".plots", None),
+    "models": (".models", None),
+    "opt_funcs": (".opt._funcs", None),
+    "airfoils": (".components.airfoils._data", None),
+    "turbo_maps": (".components.energy.maps._data", None),
+    # Core & Settings
+    "State": (".core._state", "State"),
+    "Component": (".core._component", "Component"),
+    "System": (".core._systems", "System"),
+    "Aircraft": (".core._systems", "Aircraft"),
+    "Process": (".core._processes", "Process"),
+    "ProcessStep": (".core._processes", "ProcessStep"),
+    "array_barrier": (".core._processes", "array_barrier"),
+    "Settings": (".core._settings", "Settings"),
+    # Utils
+    "update": (".utils", "update"),
+    "TreePath": (".utils", "TreePath"),
+    "ArraySlice": (".utils", "ArraySlice"),
+    "field": (".utils", "field"),
+    "static_field": (".utils", "static_field"),
+    "method_field": (".utils", "method_field"),
+    "null_step": (".utils", "null_step"),
+    "Module": (".utils", "Module"),
+    "configure_environment": (".utils", "configure_environment"),
+    # Data & Components
+    "units": (".data", "units"),
+    "gases": (".data", "gases"),
+    "load_airfoil": (".components.airfoils", "load_foil"),
+    "load_turbo_map": (".components.energy.maps", "load_map"),
+    "Wing": (".components", "Wing"),
+    "Fuselage": (".components", "Fuselage"),
+    # Analysis
+    "BatchedAnalysis": (".solve", "BatchedAnalysis"),
+    "ImplicitAnalysis": (".solve", "ImplicitAnalysis"),
+    "PACTAnalysis": (".solve", "PACTAnalysis"),
+    "JacobianMap": (".solve", "JacobianMap"),
+    "NumericalSettings": (".solve", "NumericalSettings"),
+    "AnalysisSettings": (".solve", "AnalysisSettings"),
+}
+
+__getattr__, __dir__ = bind_lazy_exports(__name__, globals(), _LAZY_EXPORTS)

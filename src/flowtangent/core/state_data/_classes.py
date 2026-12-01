@@ -1,5 +1,4 @@
 # flowtangent/Framework/Missions/Conditions/Conditions.py
-# (c) Copyright 2024 Aerospace Research Community LLC
 #
 # Created: Jul 2024, FlowTangent Team
 
@@ -7,15 +6,17 @@
 #  IMPORT
 # ----------------------------------------------------------------------------------------------------------------------
 
+import sys
 from dataclasses import fields
-from typing import Self, Sequence
+from typing import Any, Self, Sequence, TYPE_CHECKING, get_args
 
 # package imports
 import jax
 import jax.numpy as jnp
 
-from ...utils import Module
-from ...utils.base import StateDataMeta
+from ...utils.base import Module, ModuleMeta, _resolve_class_annotations, _is_non_field_hint, empty_array
+from ...utils.typing import _Placeholder
+
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Conditions
@@ -27,8 +28,58 @@ STATIC_DATA = ("AtmosphericBreakpoints",)
 def _is_static_node(node):
     return hasattr(node, "__class__") and node.__class__.__name__ in STATIC_DATA
 
+def _unwrap_hint(hint: Any, globalns: dict[str, Any], localns: dict[str, Any]) -> Any:
+    if isinstance(hint, str):
+        try:
+            hint = eval(hint, globalns, localns)
+        except Exception:
+            return hint
+    while hasattr(hint, "__value__"):
+        hint = hint.__value__
+    return hint
 
-class StateData(Module, metaclass=StateDataMeta):
+class StateDataMeta(ModuleMeta):
+    """Injects shape-matched empty_array factories before ModuleMeta applies kw_only."""
+
+    def __new__(mcs, name: str, bases: tuple[type, ...], namespace: dict[str, Any], **kwargs):
+        annotations = _resolve_class_annotations(namespace)
+        mod = sys.modules.get(namespace.get("__module__", ""))
+        globalns = getattr(mod, "__dict__", {})
+        type_params = {tp.__name__:tp for tp in namespace.get("__type_params__", ())}
+        localns = {**type_params, **namespace}
+
+        for key, raw_hint in annotations.items():
+            if key.startswith("__"):
+                continue
+
+            hint = _unwrap_hint(raw_hint, globalns, localns)
+            if _is_non_field_hint(hint):
+                continue
+
+            val = namespace.get(key)
+            if key not in namespace or isinstance(val, _Placeholder):
+                args = get_args(hint)
+                hint_str = f"{raw_hint} {hint} " + " ".join(str(a) for a in args)
+                if any(tok in hint_str for tok in ("ndarray", "Array", "TimeScalar", "TimeVector")):
+                    shape: tuple[int, ...] = (0,)
+                    if "time 1" in hint_str or "TimeScalar" in hint_str:
+                        shape = (0, 1)
+                    elif "time 3" in hint_str or "TimeVector3" in hint_str:
+                        shape = (0, 3)
+                    namespace[key] = empty_array(shape)
+
+        return super().__new__(mcs, name, bases, namespace, **kwargs)
+
+# Bind state data metaclass only at runtime so Pylance resolves MRO correctly
+if TYPE_CHECKING:
+    class _StateDataRoot(Module):
+        pass
+else:
+    class _StateDataRoot(Module, metaclass=StateDataMeta):
+        pass
+
+class StateData(_StateDataRoot):
+    
     @property
     def substates(self) -> tuple:
         return tuple(

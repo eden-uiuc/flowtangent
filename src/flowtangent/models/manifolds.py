@@ -395,8 +395,6 @@ class LinearPCA(Manifold):
         self.W_dec = jnp.zeros((physical_dim, latent_dim))
         self.b_dec = jnp.zeros((physical_dim,))
 
-        self._eigenvalues = jnp.zeros((latent_dim,))
-
     def encode(self, x: Float[Array, " D"]) -> Float[Array, " L"]:
         return self.W_enc @ x + self.b_enc
 

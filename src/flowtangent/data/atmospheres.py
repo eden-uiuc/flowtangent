@@ -20,7 +20,7 @@ from flowtangent.data.planets import Earth, Planet
 
 # FlowTangent imports
 from ..utils import Module, field, static_field
-from ..utils.typing import NameType, ScalarFloat, _
+from ..utils.typing import  ScalarFloat, _
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Atmospheres
@@ -141,11 +141,11 @@ def generate_us_standard_atmosphere(max_alt=84852.0, step=10.0):
 
 
 class USStandard1976(Atmosphere):
-    name: NameType = static_field("US Standard Atmosphere, 1976")
+    name: str | None = static_field("US Standard Atmosphere, 1976")
     breaks: AtmosphericBreakpoints = field(generate_us_standard_atmosphere)
 
 
-def _ConstantTempBreaks(self):
+def _ConstantTempBreaks() -> AtmosphericBreakpoints:
     return AtmosphericBreakpoints(
         altitude=jnp.array([-2.0e3, 0.0e3, 11.0e3, 20.0e3, 32.0e3, 47.0e3, 51.0e3, 71.0e3, 84.852e3]),  # m
         temperature=jnp.array([301.15, 301.15, 301.15, 301.15, 301.15, 301.15, 301.15, 301.15, 301.15]),  # K
@@ -157,5 +157,5 @@ def _ConstantTempBreaks(self):
 
 
 class ConstantTemperature(Atmosphere):
-    name: NameType = static_field("Constant Temprerature Atmosphere")
+    name: str | None = static_field("Constant Temprerature Atmosphere")
     breaks: AtmosphericBreakpoints = field(_ConstantTempBreaks)

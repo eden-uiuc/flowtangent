@@ -26,7 +26,7 @@ from ..core._component import Component, MassProperties
 from ..data.ac_classes import AircraftClass, MediumRange
 
 # FlowTangent imports
-from ..utils import Module, NameType, empty_array, field, static_field
+from ..utils import Module, empty_array, field, static_field
 
 # ----------------------------------------------------------------------------------------------------------------------
 # Components
@@ -84,7 +84,7 @@ class AircraftDesign(Module):
 
 
 class Aircraft[EnergyType: PACTNetwork](System):
-    name: NameType = static_field("Aircraft")
+    name: str | None = static_field("Aircraft")
 
     mass_properties: AircraftMassProperties = field(AircraftMassProperties)  # type: ignore
     design_parameters: AircraftDesign = field(AircraftDesign)

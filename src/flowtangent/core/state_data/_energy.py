@@ -12,12 +12,12 @@ import jax
 
 # package imports
 
-from flowtangent.core._state_data import StateData
+from flowtangent.core.state_data import StateData
 from flowtangent.data.gases import Air, Gas
 
 # FlowTangent imports
 from ...utils import field, static_field
-from ...utils.typing import NameType, TimeScalar, TimeVector3, _
+from ...utils.typing import TimeScalar, TimeVector3, _
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Energy Interfaces
@@ -25,14 +25,14 @@ from ...utils.typing import NameType, TimeScalar, TimeVector3, _
 
 
 class MechanicalOutputs(StateData):
-    name: NameType = field("Mechanical Outputs", static=True)
+    name: str | None = field("Mechanical Outputs", static=True)
 
     work: TimeScalar = _
     power: TimeScalar = _
 
 
 class ElectricalOutputs(StateData):
-    name: NameType = field("Electrical Outputs", static=True)
+    name: str | None = field("Electrical Outputs", static=True)
 
     power: TimeScalar = _
     voltage: TimeScalar = _
@@ -40,14 +40,14 @@ class ElectricalOutputs(StateData):
 
 
 class FuelOutputs(StateData):
-    name: NameType = field("Fuel Outputs", static=True)
+    name: str | None = field("Fuel Outputs", static=True)
 
     TSFC: TimeScalar = _
     flow_rate: TimeScalar = _
 
 
 class FlowOutputs(StateData):
-    name: NameType = field("Flow Outputs", static=True)
+    name: str | None = field("Flow Outputs", static=True)
     fluid: Gas = field(Air)
 
     speed: TimeScalar = _
@@ -77,7 +77,7 @@ class FlowOutputs(StateData):
 
 
 class ResidualOutputs(StateData):
-    name: NameType = field("Residual Outputs", static=True)
+    name: str | None = field("Residual Outputs", static=True)
 
     mass: TimeScalar = _
     mass_flow_rate: TimeScalar = _
@@ -102,7 +102,7 @@ class ResidualOutputs(StateData):
 
 
 class ForceOutputs(StateData):
-    name: NameType = field("Force Outputs", static=True)
+    name: str | None = field("Force Outputs", static=True)
 
     thrust: TimeScalar = _
     nondimensional_thrust: TimeScalar = _
@@ -112,7 +112,7 @@ class ForceOutputs(StateData):
 
 
 class NodeState(StateData):
-    name: NameType = field("Node Outputs", static=True)
+    name: str | None = field("Node Outputs", static=True)
 
     mechanical: MechanicalOutputs = field(MechanicalOutputs)
     electrical: ElectricalOutputs = field(ElectricalOutputs)
@@ -131,7 +131,7 @@ class NodeState(StateData):
 
 class BatteryCellConditions(NodeState):
     # Attribute                 Type        Default Value
-    name: NameType = field("Battery Cell", static=True)
+    name: str | None = field("Battery Cell", static=True)
 
     cycle_in_day: int = field(0, static=True)
     resistance_growth_factor: float = field(0.0, static=True)
@@ -144,7 +144,7 @@ class BatteryCellConditions(NodeState):
 
 class BatteryPackConditions(NodeState):
     # Attribute             Type                    Default Value
-    name: NameType = field("Battery Pack", static=True)
+    name: str | None = field("Battery Pack", static=True)
 
     maximum_total_energy: float = field(0.0, static=True)
 
@@ -158,7 +158,7 @@ class BatteryPackConditions(NodeState):
 # ----------------------------------------------------------------------------------------------------------------------
 
 class NetworkState(NodeState):
-    name: NameType = field("Energy Network", static=True)
+    name: str | None = field("Energy Network", static=True)
 
     nodes: dict = field(dict)
 
@@ -173,7 +173,7 @@ class NetworkState(NodeState):
 
 
 class TurbojetState(NetworkState):
-    name: NameType = field("Turbojet Network", static=True)
+    name: str | None = field("Turbojet Network", static=True)
 
     # Variable hooks
     fuel_air_ratio: TimeScalar = _
@@ -187,7 +187,7 @@ class TurbojetState(NetworkState):
 
 
 class TurbofanState(NetworkState):
-    name: NameType = field("Turbofan Network", static=True)
+    name: str | None = field("Turbofan Network", static=True)
 
     # Variable hooks
     fuel_air_ratio: TimeScalar = _
@@ -208,7 +208,7 @@ class TurbofanState(NetworkState):
     target_temperature: TimeScalar = _
 
 class RotorState(NetworkState):
-    name: NameType = static_field("Rotor Network")
+    name: str | None = static_field("Rotor Network")
 
     # Variable Hooks
     omega: TimeScalar = _

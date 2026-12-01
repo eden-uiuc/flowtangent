@@ -109,12 +109,15 @@ bw_pub = go.layout.Template(
     )
 )
 
+marker_set = ("circle", "square", "diamond", "triangle-up", "cross", "x", "pentagon")
+
 __all__ = [
     "nord_dark",
     "nord_light",
     "plasma_dark",
     "plasma_light",
     "bw_pub",
+    "marker_set"
 ]
 
 PLOTLY_STYLES = {

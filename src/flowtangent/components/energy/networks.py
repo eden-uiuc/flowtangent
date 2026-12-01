@@ -27,7 +27,7 @@ import jax
 # FlowTangent imports
 from ...data import units
 from ...data.atmospheres import USStandard1976
-from ...utils import Module, NameType, field, static_field, update
+from ...utils import Module, field, static_field, update
 from .lines import PACTLine
 from .nodes import BleedFlow, GraphDomain, PACTNode
 
@@ -105,7 +105,7 @@ def _resolve_namespaces(node, parent_prefix=""):
 
 
 class PACTNetwork[DesignType: NetworkParameters](PACTNode):
-    name: NameType = static_field("Network")
+    name: str | None = static_field("Network")
     network_id: str = static_field("network")
 
     nodes: dict[str, "PACTNode"] = field(dict)

@@ -1,4 +1,5 @@
 import abc
+import dataclasses
 import math
 from typing import List, Optional, TypeAlias, Union, Literal, Sequence, Any
 from itertools import product, combinations
@@ -7,16 +8,15 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-from optax import Schedule
 
-from ..utils import Module, static_field, update
+from optax import Schedule
+from tqdm.auto import tqdm
+
+from ..utils import Module, static_field, private_field, update
 from ..utils.data import slice_data, DataLoader, LatentDataLoader, SlicedDataLoader
 from ..utils.typing import _
 from .kernels import Kernel
 from .nn import TransformerBlock, train_model
-
-
-
 
 # --- Base State and Classes ---
 class SurrogateEvaluation(Module):
@@ -68,7 +68,7 @@ class _ResidualLoader:
 _loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader | _ResidualLoader
 
 # --- DataLoader Compatibility Helper ---
-def _get_full_XY(data: _loader) -> tuple[jax.Array, jax.Array]:
+def _get_full_XY(data: _loader | tuple) -> tuple[jax.Array, jax.Array]:
     r"""Collect feature and target arrays from paired training data.
 
     A loader is consumed for one iteration and its batches are concatenated in
@@ -113,8 +113,8 @@ def _get_full_XY(data: _loader) -> tuple[jax.Array, jax.Array]:
 # ==========================================
 class Surrogate(Module):
 
-    input_dim: int = _
-    output_dim: int = _
+    input_dim: int
+    output_dim: int
 
     @abc.abstractmethod
     def predict(self, x: jax.Array, compute_derivatives: bool = False) -> SurrogateEvaluation:
@@ -168,10 +168,10 @@ class Surrogate(Module):
 
 class CompositeSurrogate(Surrogate):
 
-    surrogates: list[Surrogate] = _
+    surrogates: list[Surrogate]
 
-    input_dim: int = _
-    output_dim: int = _
+    input_dim: int
+    output_dim: int
 
     _input_splits: tuple[int, ...] = static_field(())
     _output_splits: tuple[int, ...] = static_field(())
@@ -203,7 +203,7 @@ class CompositeSurrogate(Surrogate):
 
 class AdditiveSurrogate(Surrogate):
 
-    surrogates: list[Surrogate] = _
+    surrogates: list[Surrogate]
 
     def __init__(self, surrogates: list[Surrogate], **kwargs):
         if not surrogates:
@@ -221,8 +221,6 @@ class AdditiveSurrogate(Surrogate):
         self.surrogates = surrogates
         self.input_dim = in_dim
         self.output_dim = out_dim
-
-        super().__init__(**kwargs)
 
     @staticmethod
     def _make_residual_data(
@@ -275,7 +273,7 @@ class AdditiveSurrogate(Surrogate):
             data: Base training loader or (X, Y) tuple.
             stage_kwargs: Optional per-surrogate kwargs list overriding shared `kwargs`.
             auto_scale_residuals: If True, updates `scale_mean` and `scale_std` on
-                later stages (such as SVGPSurrogate) to match the residual variance.
+                later stages (such as SVGPR) to match the residual variance.
             **kwargs: Shared training kwargs forwarded to every stage's `.fit()`.
         """
         if stage_kwargs is not None and len(stage_kwargs) != len(self.surrogates):
@@ -288,7 +286,7 @@ class AdditiveSurrogate(Surrogate):
             # Rescale normalized surrogates (like SVGP) to the residual amplitude
             if idx > 0 and auto_scale_residuals and hasattr(s, "scale_mean") and hasattr(s, "scale_std"):
                 r_mean, r_std = self._compute_target_stats(stage_data, self.output_dim)
-                s = eqx.tree_at(lambda m: (m.scale_mean, m.scale_std), s, (r_mean, r_std))
+                s = update(s, (("scale_mean", r_mean), ("scale_std", r_std)))
 
             merged_kw = {**kwargs, **(stage_kwargs[idx] if stage_kwargs is not None else {})}
             fitted_surrogates.append(s.fit(stage_data, **merged_kw)) # type: ignore
@@ -302,18 +300,43 @@ class AdditiveSurrogate(Surrogate):
 # Type hint for PCE basis
 PolyKind = Literal["hermite", "legendre", "algebraic_legendre"]
 
+@eqx.filter_jit
+def _eval_PCE_basis_batch(model: "PolynomialChaos", z_b: jax.Array) -> jax.Array:
+    return jax.vmap(model._eval_basis_single)(z_b)
+
+@eqx.filter_jit
+def _update_PCE_gram_step(
+    G: jax.Array,
+    R: jax.Array,
+    y_sq: jax.Array,
+    n_seen: jax.Array,
+    psi_b: jax.Array,
+    y_b: jax.Array,
+) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+    
+    b_sz = jnp.asarray(psi_b.shape[0], dtype=G.dtype)
+    n_new = n_seen + b_sz
+    weight = b_sz / n_new
+
+    G_next = G + weight * ((psi_b.T @ psi_b) / b_sz - G)
+    R_next = R + weight * ((psi_b.T @ y_b) / b_sz - R)
+    y_sq_next = y_sq + weight * (jnp.mean(y_b**2, axis=0) - y_sq)
+    return G_next, R_next, y_sq_next, n_new
+
 class PolynomialChaos(Surrogate):
 
     max_degree: int = static_field(3)
-    q_norm: float = static_field(1.0)
-    poly_type: PolyKind | Sequence[PolyKind] = static_field("hermite")
-    ridge: float = static_field(1e-6)
+    q_norm: float = static_field(1.0)   
+    poly_type: PolyKind | tuple[PolyKind,...] = static_field("hermite")
 
-    _coefficients: jax.Array = _
-    _input_shifts: jax.Array = _
-    _input_scale: jax.Array = _
-    _multi_indices: jax.Array = _
-    _factor_slots: jax.Array = _
+    _coefficients: jax.Array
+    _multi_indices: jax.Array
+    _factor_slots: jax.Array
+
+    _gram: jax.Array
+    _gram_chol_inv: jax.Array
+    _poly_mse: jax.Array
+    _n_samples: jax.Array
 
     def __init__(
             self,
@@ -322,7 +345,6 @@ class PolynomialChaos(Surrogate):
             max_degree: int = 3,
             q_norm: float = 1.0,
             poly_type: PolyKind | Sequence[PolyKind] = "hermite",
-            ridge: float = 1e-6,
         ):
 
         if isinstance(poly_type, str):
@@ -337,8 +359,7 @@ class PolynomialChaos(Surrogate):
         
         self.max_degree = max_degree
         self.q_norm = q_norm
-        self.poly_type = poly_type
-        self.ridge: float = ridge
+        self.poly_type = poly_tuple  #type: ignore
 
         multi_idx_np, slots_np = self._truncate_basis(input_dim, max_degree, q_norm)
         n_basis = multi_idx_np.shape[0]
@@ -347,9 +368,30 @@ class PolynomialChaos(Surrogate):
         self._factor_slots = jnp.asarray(slots_np, dtype=jnp.int32)
         self._coefficients = jnp.zeros((n_basis, output_dim))
 
+        self._gram = jnp.zeros((n_basis, n_basis))
+        self._gram_chol_inv = jnp.zeros((n_basis, n_basis))
+        self._poly_mse = jnp.zeros((output_dim,))
+        self._n_samples = jnp.asarray(0.0)
+
     @property
     def n_basis(self) -> int:
         return self._coefficients.shape[0]
+
+    @property
+    def parameter_variance(self) -> jax.Array:
+        diag_inv_G = jnp.sum(self._gram_chol_inv**2, axis=0)
+        eff_n = jnp.maximum(self._n_samples, 1.0)
+        return diag_inv_G[:, None] * (self._poly_mse[None, :] / eff_n)
+    
+    def epistemic_variance(self, x: jax.Array):
+        z_2d = x[None, :] if x.ndim == 1 else x
+        psi = jax.vmap(self._eval_basis_single)(z_2d)
+        v = psi @ self._gram_chol_inv.T
+        leverage = jnp.sum(v**2, axis=0)
+
+        eff_n = jnp.maximum(self._n_samples, 1.0)
+        var = leverage[:, None] * (self._poly_mse[None, :] / eff_n)
+        return var
 
     @staticmethod
     def _truncate_basis(
@@ -363,7 +405,6 @@ class PolynomialChaos(Surrogate):
 
         ### Mathematical Formulation
         $\left(\sum_{i=1}^{d}{\alpha_i^q}\right)^{1/q}\leq p \quad \text{for}\; 0 < q \leq 1 $.
-
 
         Returns:
             tuple[np.ndarray, np.ndarray]:
@@ -441,7 +482,10 @@ class PolynomialChaos(Surrogate):
 
     def _eval_basis_single(self, z: jax.Array) -> jax.Array:
         flat_uni = self._orthonormal_1d(z).reshape(-1)
-        return jnp.prod(flat_uni[self._factor_slots], axis=-1)
+        psi = flat_uni[self._factor_slots[:, 0]]
+        for slot in range(1, self._factor_slots.shape[1]):
+            psi = psi * flat_uni[self._factor_slots[:, slot]]
+        return psi
 
     def _predict_single(self, z: jax.Array) -> jax.Array:
         return self._eval_basis_single(z) @ self._coefficients
@@ -461,32 +505,36 @@ class PolynomialChaos(Surrogate):
     def fit(
         self,
         data: "_loader",
-        **kwargs,
+        ridge: float = 1e-6,
     ) -> "PolynomialChaos":
-        @eqx.filter_jit
-        def accumulate_batch(
-            m: PolynomialChaos, G: jax.Array, R: jax.Array, n_seen: jax.Array, z_b: jax.Array, y_b: jax.Array
-        ):
-            psi_b = jax.vmap(m._eval_basis_single)(z_b)
-            b_sz = jnp.asarray(z_b.shape[0], dtype=G.dtype)
-            n_new = n_seen + b_sz
-            weight = b_sz / n_new
-
-            G_next = G + weight * ((psi_b.T @ psi_b) / b_sz - G)
-            R_next = R + weight * ((psi_b.T @ y_b) / b_sz - R)
-            return G_next, R_next, n_new
-
+        
         P = self.n_basis
         G = jnp.zeros((P, P))
         R = jnp.zeros((P, self.output_dim))
+        y_sq = jnp.zeros((self.output_dim,))
         n_seen = jnp.asarray(0.0)
 
-        for z_b, y_b in data:
-            G, R, n_seen = accumulate_batch(self, G, R, n_seen, z_b, y_b)
+        for z_b, y_b in tqdm(data, desc="Fitting PCE Surrogate"):
+            psi_b = _eval_PCE_basis_batch(self, z_b)
+            G, R, y_sq, n_seen = _update_PCE_gram_step(G, R, y_sq, n_seen, psi_b, y_b)
 
-        G_reg = G + self.ridge * jnp.eye(P, dtype=G.dtype)
-        coeffs = jax.scipy.linalg.solve(G_reg, R, assume_a="pos")
-        return eqx.tree_at(lambda m: m._coefficients, self, coeffs)
+        G_reg = G + ridge * jnp.eye(P, dtype=G.dtype)
+        L = jax.scipy.linalg.cholesky(G_reg, lower=True)
+        coeffs = jax.scipy.linalg.cho_solve((L, True), R)
+        chol_inv = jax.scipy.linalg.solve_triangular(L, jnp.eye(P, dtype=G.dtype), lower=True)
+
+        mse_biased = (
+            y_sq
+            - 2.0 * jnp.einsum("po,po->o", coeffs, R)
+            + jnp.einsum("po,pq,qo->o", coeffs, G, coeffs)
+        )
+        mse = jnp.maximum(mse_biased * (n_seen / jnp.maximum(n_seen - P, 1.0)), 0.0)
+
+        return eqx.tree_at(
+            lambda m: (m._coefficients, m._gram, m._gram_chol_inv, m._poly_mse, m._n_samples),
+            self,
+            (coeffs, G, chol_inv, mse, n_seen),
+        )
 
 
 class InverseDistanceWeighting(Surrogate):
@@ -558,9 +606,9 @@ class InverseDistanceWeighting(Surrogate):
 
 
 class RadialBasisFunction(Surrogate):
-    centers: jax.Array = _
-    weights: jax.Array = _
-    lengthscale: float = _
+    centers: jax.Array
+    weights: jax.Array
+    lengthscale: float
 
     def __init__(self, input_dim: int, output_dim: int, lengthscale: float = 1.0):
         self.centers = jnp.zeros((1, input_dim))
@@ -636,10 +684,10 @@ class RadialBasisFunction(Surrogate):
 class SVGPR(Surrogate):
 
     name: str | None = "SVGPR"
-    kernel: Kernel = _
+    kernel: Kernel
 
-    input_dim: int = _
-    output_dim: int = _
+    input_dim: int
+    output_dim: int
 
     jitter: float = static_field(1e-5)
     complexity_weight: float = static_field(1.0)
@@ -647,10 +695,10 @@ class SVGPR(Surrogate):
     scale_mean: Optional[tuple] = static_field(())
     scale_std: Optional[tuple] = static_field(())
 
-    _inducing_points: jax.Array = _
-    _variational_mean: jax.Array = _
-    _variational_cov: jax.Array = _
-    _noise_variance: jax.Array = _
+    _inducing_points: jax.Array = private_field()
+    _variational_mean: jax.Array = private_field()
+    _variational_cov: jax.Array = private_field()
+    _noise_variance: jax.Array = private_field()
 
     def __init__(
             self,
@@ -664,7 +712,7 @@ class SVGPR(Surrogate):
             complexity_weight: float = 1.0,
             scale_mean: Optional[tuple] = None,
             scale_std: Optional[tuple] = None,
-            name: str | None = "SVGPR"
+            name: str | None = "SVGPR",
         ):
 
         self.name = name
@@ -720,7 +768,7 @@ class SVGPR(Surrogate):
     def predict(self, x, compute_derivatives=False):
         norm_means, norm_var = self._predict_normalized(x)
 
-        phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self._scale_mean)
+        phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self.scale_mean)
         phys_var = norm_var * (jnp.asarray(self.scale_std)**2)
 
         return SurrogateEvaluation(mean=phys_means, variance=phys_var)
@@ -733,7 +781,7 @@ class SVGPR(Surrogate):
         **kwargs,
     ):
 
-        N = len(data.dataset)
+        N = len(data.dataset) # type: ignore
 
         def loss_fn(model, batch):
             sig_scl = jnp.asarray(model.scale_std)
@@ -775,7 +823,7 @@ class SVGPR(Surrogate):
 
 
 
-class SGPR(Surrogate):
+class MAPSGPR(Surrogate):
 
     name: str | None = "MAPSGPR"
     kernel: Kernel = _
@@ -1028,7 +1076,7 @@ class MLPSurrogate(Surrogate):
             preds = jax.vmap(model._internal_predict)(x_batch)
             return jnp.mean((y_batch - preds) ** 2), {}
 
-        return train_model(self, data, loss_fn, learning_rate, epochs)
+        return train_model(self, data, loss_fn, learning_rate=learning_rate, epochs=epochs)
 
 
 class TransformerSurrogate(Surrogate):
@@ -1129,7 +1177,7 @@ class TransformerSurrogate(Surrogate):
             preds = jax.vmap(model._internal_predict)(x_batch)
             return jnp.mean((y_batch - preds) ** 2), {}
 
-        return train_model(self, data, loss_fn, learning_rate, epochs)
+        return train_model(self, data, loss_fn, learning_rate=learning_rate, epochs=epochs)
 
 
 class DeepEnsembleSurrogate(Surrogate):
@@ -1213,7 +1261,7 @@ class DeepEnsembleSurrogate(Surrogate):
             all_preds = jax.vmap(model._internal_predict)(x_batch)
             return jnp.mean((jnp.expand_dims(y_batch, 1) - all_preds) ** 2), {}
 
-        return train_model(self, data, loss_fn, learning_rate, epochs)
+        return train_model(self, data, loss_fn, learning_rate=learning_rate, epochs=epochs)
 
 
 class MixtureOfExperts(Surrogate):
@@ -1297,7 +1345,7 @@ class MixtureOfExperts(Surrogate):
             preds = jax.vmap(model._internal_predict)(x_batch)
             return jnp.mean((y_batch - preds) ** 2), {}
 
-        return train_model(self, data, loss_fn, learning_rate, epochs)
+        return train_model(self, data, loss_fn, learning_rate=learning_rate, epochs=epochs)
 
 
 class SpectralConv1d(Module):
@@ -1431,7 +1479,7 @@ class FourierNeuralOperator(Surrogate):
             preds = jax.vmap(model._internal_predict)(x_batch)
             return jnp.mean((y_batch - preds) ** 2), {}
 
-        return train_model(self, data, loss_fn, learning_rate, epochs)
+        return train_model(self, data, loss_fn, learning_rate=learning_rate, epochs=epochs)
 
 
 __all__ = [
@@ -1440,7 +1488,7 @@ __all__ = [
     "PolynomialChaos",
     "InverseDistanceWeighting",
     "RadialBasisFunction",
-    "SGPR",
+    "MAPSGPR",
     "SVGPR",
     "MLPSurrogate",
     "TransformerSurrogate",

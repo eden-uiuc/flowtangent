@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 # FlowTangent Imports
 from ...components.energy.networks import PACTNetwork
-from ...core._state_data._energy import NodeState, TurbofanState, TurbojetState
+from ...core.state_data._energy import NodeState, TurbofanState, TurbojetState
 from ...utils import update
 
 # ----------------------------------------------------------------------------------------------------------------------

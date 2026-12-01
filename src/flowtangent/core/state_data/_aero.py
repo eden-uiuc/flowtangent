@@ -9,7 +9,7 @@
 
 # package imports
 
-from flowtangent.core._state_data import StateData
+from flowtangent.core.state_data import StateData
 
 # FlowTangent imports
 from ...utils import field

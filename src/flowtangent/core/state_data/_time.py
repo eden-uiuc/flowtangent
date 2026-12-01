@@ -12,7 +12,7 @@
 import jax
 import jax.numpy as jnp
 
-from ...core._state_data import StateData
+from ...core.state_data import StateData
 
 # FlowTangent imports
 from ...utils import empty_array, field, static_field, update

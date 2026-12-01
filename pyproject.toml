@@ -43,6 +43,7 @@ cuda11 = ["jax[cuda11]"]
 tpu = ["jax[tpu]"]
 rocm7 = ["jax[rocm7-local]"]
 oneapi = ["jax[oneapi]"]
+uct = ["uncertainty_toolbox"]
 
 [dependency-groups]
 dev = [
@@ -129,3 +130,4 @@ section-order = [
 testpaths = ["tests"]       # Only look for tests in the tests/ directory
 python_files = "test_*.py"  # Only run files that start with test_
 addopts = "-p no:doctest"   # Explicitly disable doctest auto-discovery
+filterwarnings = ["ignore::SyntaxWarning:uncertainty_toolbox.*"]

@@ -1,7 +1,11 @@
-from .airfoils import plot_airfoil
-from .VORJAX import plot_panels
+from .airfoils import plot_airfoil as airfoil
+from .VORJAX import plot_panels as VORJAX_panels
+from . import diagnostics
+from . import themes
 
 __all__ = [
-    "plot_airfoil",
-    "plot_panels",
+    "airfoil",
+    "VORJAX_panels",
+    "diagnostics",
+    "themes",
 ]

@@ -3,7 +3,7 @@ from typing import Optional
 import numpy as np
 import plotly.graph_objects as go
 
-from . import styles
+from . import themes
 
 
 def plot_airfoil(
@@ -12,7 +12,7 @@ def plot_airfoil(
     show_markers: bool = False,
     show_raw: bool = False,
     show_camber: bool = False,
-    theme: go.layout.Template | str = styles.nord_dark,
+    theme: go.layout.Template | str = themes.nord_dark,
     save_path: Optional[str] = None,
     show: bool = False,
 ) -> go.Figure:

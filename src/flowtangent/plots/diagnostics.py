@@ -1,0 +1,401 @@
+from __future__ import annotations
+from typing import TYPE_CHECKING, Sequence, Optional
+if TYPE_CHECKING:
+    from ..models.diagnostics import ManifoldComplexityReport, CliffReport, CalibrationReport, ErrorMetric, SlicingReport
+
+import math
+import numpy as np
+import plotly.io as pio
+
+from plotly import graph_objects as go
+from plotly.subplots import make_subplots
+from .themes import marker_set, plasma_dark
+
+# --- Helpers ---
+
+_METRIC_LABELS: dict[ErrorMetric, tuple[str, str | None]] = {
+    "nrmse": ("Normalized RMSE (RMSE / σ_y)", ".1%"),
+    "rel_rmse": ("Relative RMS Error", ".1%"),
+    "mae": ("Mean Absolute Error", None),
+    "rmse": ("Root Mean Squared Error", None),
+}
+
+# --- Diagnostic Plotting ---
+
+def manifold_complexity(
+        report: ManifoldComplexityReport,
+        overlay: bool= True,
+        theme: Optional[go.layout.Template | str] = None
+    ):
+    """
+    Plots empirical variograms and local k-NN Lipschitz histograms from a Manifold Complexity Report.
+    """
+
+    if theme is None:
+        theme = pio.templates.default
+    elif isinstance(theme, str):
+        theme = pio.templates[theme]
+
+    var_names = list(report.semivariance.keys())
+    if not var_names:
+        raise ValueError("ManifoldComplexityReport contains no target series.")
+
+    n_series = len(var_names)
+    n_rows = 1 if overlay else n_series
+
+    if overlay:
+        plot_titles = (
+            "Manifold Variogram", 
+            f"Local Lipschitz Gradients (k={report.k_neighbors})"
+        )
+    else:
+        plot_titles = tuple(
+            title
+            for name in var_names
+            for title in (
+                f"{name} — Manifold Variogram",
+                f"{name} — Local Lipschitz Gradients (k={report.k_neighbors})",
+            )
+        )
+    
+    fig = make_subplots(
+        rows=n_rows, cols=2, 
+        subplot_titles=plot_titles,
+        horizontal_spacing=0.1,
+        vertical_spacing=0.12 if n_rows > 1 else 0.0,
+    )
+
+    shared_clip = max(float(np.percentile(report.lipschitz_values[n], 99.0)) for n in var_names)
+    shared_clip = max(shared_clip, 1e-12)
+
+    for idx, name in enumerate(var_names):
+
+        row = 1 if overlay else idx + 1
+        color = theme.layout.colorway[idx % len(theme.layout.colorway)]  #type: ignore
+        symbol = marker_set[idx % len(marker_set)]
+
+        gamma = report.semivariance[name]
+        valid_bins = ~np.isnan(gamma)  #type: ignore
+
+        fig.add_trace(
+            go.Scatter(
+                x=report.bin_centers[valid_bins],
+                y=gamma[valid_bins],
+                mode="markers+lines",
+                name=name,
+                legendgroup=name,
+                showlegend=overlay and n_series > 1,
+                marker=dict(size=6, color=color, symbol=symbol),
+                line=dict(width=2, color=color)
+            ),
+            row=row,
+            col=1,
+        )
+
+        # Panel 2: Lipschitz Histogram
+        raw_lip = report.lipschitz_values[name]
+        clip_val = shared_clip if overlay else max(float(np.percentile(raw_lip, 99.0)), 1e-12)
+        bin_size = clip_val / report.n_bins
+
+        fig.add_trace(
+            go.Histogram(
+                x=np.clip(raw_lip, min=0, max=clip_val),
+                xbins=dict(start=0.0, end=clip_val, size=bin_size),
+                name=name,
+                legendgroup=name,
+                showlegend=False,
+                opacity=0.55 if (overlay and n_series > 1) else 0.80,
+                marker=dict(color=color, line=dict(color=color, width=1)),
+            ),
+            row=row,
+            col=2,
+        )
+
+        # Add vertical line for the 95th percentile gradient
+        p95_lip = report.lipschitz_p95[name]
+        y_anchor = 0.96 - (0.12 * (idx % 5)) if (overlay and n_series > 1) else 0.95
+        label_prefix = f"{name} P95" if (overlay and n_series > 1) else "95th Pctl"
+
+        fig.add_vline(
+            x=p95_lip,
+            line_dash="dash",
+            line_color=color if (overlay and n_series > 1) else theme.layout.font.color,
+            line_width=2,
+            row=row, col=2, #type: ignore
+        )
+
+        fig.add_annotation(
+            x=p95_lip,
+            y=y_anchor,
+            xref=fig.get_subplot(row, 2).xaxis.plotly_name.replace("axis", ""),  #type: ignore
+            yref=f"{fig.get_subplot(row, 2).yaxis.plotly_name.replace('axis', '')} domain",  #type: ignore
+            text=f"{label_prefix}: {p95_lip:.2f}",
+            showarrow=False,
+            xanchor="left",
+            xshift=6,
+            font=dict(size=11, color=color if (overlay and n_series > 1) else theme.layout.font.color),
+            bgcolor="rgba(255,255,255,0.0)",
+        )
+
+        # Formatting
+        for r in range(1, n_rows + 1):
+            fig.update_xaxes(
+                title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>",
+                row=r, col=1,
+            )
+            fig.update_yaxes(title_text="Semivariance", row=r, col=1)
+            fig.update_xaxes(
+                title_text="Local Gradient |Δ<i>y</i>| / ‖Δ<i>Z</i>‖<sub>2</sub>",
+                row=r, col=2,
+            )
+            fig.update_yaxes(title_text="Frequency", row=r, col=2)
+
+        fig.update_layout(
+            template=theme,
+            barmode="overlay" if overlay else "relative",
+            height=430 * n_rows, width=1050,
+            margin=dict(l=65, r=40, t=70, b=60),
+            legend=dict(
+                orientation="h",
+                yanchor="bottom",
+                y=1.06,
+                xanchor="right",
+                x=1.0,
+                bgcolor="rgba(255,255,255,0.0)",
+            ),
+        )
+
+    return fig
+
+def top_cliffs(
+    report: CliffReport,
+    target_name: str | None = None,
+    feature_names: Sequence[str] | None = None,
+    theme: Optional[go.layout.Template | stre] = None
+) -> go.Figure:
+    """Plot the steepest cliff pairs: decoded state/geometry (left) + latent step Δz (right)."""
+    
+    if not report.cliffs:
+        raise ValueError("CliffReport is empty.")
+
+    t_name = target_name if target_name is not None else next(iter(report.cliffs))
+    pairs = report.cliffs[t_name]
+    n_rows = len(pairs)
+    if n_rows == 0:
+        raise ValueError(f"No cliffs recorded for target '{t_name}'.")
+
+    dim = pairs[0].z_a.shape[0]
+    feat_labels = list(feature_names) if feature_names is not None else [f"z_{j}" for j in range(dim)]
+
+    left_header = "Latent Coordinates"
+    subplot_titles = []
+    for i, p in enumerate(pairs):
+        summary = (
+            f"Cliff {i + 1} (rows {p.idx_a} vs {p.idx_b}) — "
+            f"|Δ{t_name}|={abs(p.delta_y):.3g}, ‖Δz‖={p.delta_z:.2e}, Slope={p.gradient:.2e}"
+        )
+        subplot_titles.extend([f"{left_header}<br><sup>{summary}</sup>", "Signed Latent Step (z_B − z_A)"])
+
+    fig = make_subplots(
+        rows=n_rows,
+        cols=2,
+        column_widths=[0.55, 0.45],
+        subplot_titles=subplot_titles,
+        horizontal_spacing=0.09,
+        vertical_spacing=0.14 if n_rows > 1 else 0.0,
+    )
+
+    color_a, color_b, color_step = "#000000", "#D55E00", "#0072B2"
+
+    for idx, pair in enumerate(pairs):
+        row = idx + 1
+        show_leg = idx == 0
+
+        # --- Left Panel: Physical Decoded View OR Latent Coordinate Comparison ---
+
+        fig.add_trace(
+            go.Scatter(
+                x=feat_labels, y=pair.z_a, mode="lines+markers",
+                name="Point A", legendgroup="A", showlegend=show_leg,
+                line=dict(color=color_a, width=1.5), marker=dict(size=6, color=color_a),
+            ),
+            row=row, col=1,
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=feat_labels, y=pair.z_b, mode="lines+markers",
+                name="Point B", legendgroup="B", showlegend=show_leg,
+                line=dict(color=color_b, width=1.5, dash="dash"),
+                marker=dict(size=6, color=color_b, symbol="square"),
+            ),
+            row=row, col=1,
+        )
+        fig.update_yaxes(title_text="Latent Value", row=row, col=1)
+
+        # --- Right Panel: Per-Dimension Latent Shift (z_B - z_A) ---
+        dz_vec = pair.z_b - pair.z_a
+        fig.add_trace(
+            go.Bar(
+                x=feat_labels,
+                y=dz_vec,
+                name="Δz (B − A)",
+                legendgroup="dz",
+                showlegend=show_leg,
+                marker=dict(color=color_step, line=dict(color="black", width=0.6)),
+            ),
+            row=row,
+            col=2,
+        )
+        fig.update_yaxes(title_text="Δz", zeroline=True, zerolinecolor="black", row=row, col=2)
+
+    fig.update_layout(
+        template=theme if theme is not None else pio.templates.default,
+        title=dict(text=f"Top Secant Gradient Cliffs — {t_name}", x=0.5),
+        height=330 * n_rows,
+        width=1100,
+        margin=dict(l=60, r=40, t=90, b=60),
+        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="right", x=1.0),
+    )
+
+    return fig
+
+def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Template | str] = None) -> go.Figure:
+    """Plot reliability diagrams with shaded miscalibration area for probabilistic outputs."""
+    uq_items = [(k, v) for k, v in report.outputs.items() if v.expected_props is not None]
+    if not uq_items:
+        raise ValueError("No outputs in CalibrationReport contain predictive uncertainty.")
+
+    n_cols = min(3, len(uq_items))
+    n_rows = (len(uq_items) + n_cols - 1) // n_cols
+    titles = [
+        f"{name} (Miscal. Area={m.miscal_area:.3f}, z-Var={m.z_score_variance:.2f})"
+        for name, m in uq_items
+    ]
+
+    fig = make_subplots(
+        rows=n_rows, cols=n_cols, subplot_titles=titles,
+        horizontal_spacing=0.08, vertical_spacing=0.15,
+    )
+
+    for idx, (name, m) in enumerate(uq_items):
+        r, c = (idx // n_cols) + 1, (idx % n_cols) + 1
+        fig.add_trace(
+            go.Scatter(
+                x=[0.0, 1.0], y=[0.0, 1.0], mode="lines",
+                line=dict(color="black", dash="dash", width=1.5),
+                showlegend=False, hoverinfo="skip",
+            ),
+            row=r, col=c,
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=m.expected_props, y=m.observed_props, mode="lines",
+                name=name, showlegend=False,
+                line=dict(color="#0072B2", width=2.5),
+                fill="tonexty", fillcolor="rgba(0, 114, 178, 0.20)",
+            ),
+            row=r, col=c,
+        )
+        fig.update_xaxes(title_text="Expected Coverage", range=[0, 1], row=r, col=c)
+        fig.update_yaxes(title_text="Observed Coverage", range=[0, 1], scaleanchor=f"x{idx+1 if idx else ''}", row=r, col=c)
+
+    fig.update_layout(
+        template=theme if theme is not None else pio.templates.default,
+        title=dict(text="Predictive Interval Calibration", x=0.5),
+        height=380 * n_rows, width=380 * n_cols,
+        margin=dict(l=60, r=40, t=75, b=60),
+    )
+    return fig
+
+def error_heatmaps(
+    report: SlicingReport,
+    metric: ErrorMetric = "nrmse",
+    zmax: float | None = None,
+    max_cols: int = 3,
+    theme: Optional[go.layout.Template | str] = None,
+    colorscale: Optional[str] = "Viridis",
+) -> go.Figure:
+    """Render binned surrogate error heatmaps across all slice variables."""
+    param_names = list(report.slices.keys())
+    if not param_names:
+        raise ValueError("SlicingReport contains no feature slices.")
+
+    n_params = len(param_names)
+    n_cols = min(max_cols, n_params)
+    n_rows = math.ceil(n_params / n_cols)
+
+    # Compute a shared robust color ceiling (98th percentile across non-NaN bins) if not given
+    if zmax is None:
+        all_vals = np.concatenate([s.metrics[metric].ravel() for s in report.slices.values()])
+        finite_vals = all_vals[np.isfinite(all_vals)]
+        zmax = float(np.percentile(finite_vals, 98.0)) if finite_vals.size else 1.0
+
+    cbar_title, tick_fmt = _METRIC_LABELS[metric]
+
+    fig = make_subplots(
+        rows=n_rows,
+        cols=n_cols,
+        subplot_titles=param_names,
+        horizontal_spacing=0.08,
+        vertical_spacing=0.16 if n_rows > 1 else 0.0,
+    )
+
+    if theme is None:
+        colors=colorscale
+    else:
+        if isinstance(theme, str):
+            theme = dict(pio.templates).get("theme", plasma_dark)
+        colors = theme.layout.colorscale
+
+    for idx, param in enumerate(param_names):
+        r, c = (idx // n_cols) + 1, (idx % n_cols) + 1
+        sl = report.slices[param]
+        z_mat = sl.metrics[metric]  # (O, K)
+
+        # Pass bin counts via customdata so hover tooltips reveal sparse bins immediately
+        counts_grid = np.broadcast_to(sl.counts[None, :], z_mat.shape)
+
+        fig.add_trace(
+            go.Heatmap(
+                z=z_mat,
+                x=sl.centers,
+                y=report.target_names,
+                customdata=counts_grid,
+                colorscale=colors,
+                zmin=0.0,
+                zmax=zmax,
+                showscale=(idx == 0),
+                colorbar=(
+                    dict(title=cbar_title, tickformat=tick_fmt)
+                    if idx == 0
+                    else None
+                ),
+                hovertemplate=(
+                    f"{param}: %{{x:.4g}}<br>"
+                    "Output: %{y}<br>"
+                    f"{metric.upper()}: %{{z:.4g}}<br>"
+                    "Samples in bin: %{customdata:,}<extra></extra>"
+                ),
+            ),
+            row=r,
+            col=c,
+        )
+
+        if sl.is_log:
+            fig.update_xaxes(type="log", row=r, col=c)
+
+    fig.update_layout(
+        template=theme if theme is not None else pio.templates.default,
+        title=dict(text=f"Surrogate Binned Error — {cbar_title}", x=0.5),
+        height=310 * n_rows,
+        width=360 * n_cols,
+        margin=dict(l=65, r=80, t=75, b=60),
+    )
+    return fig
+
+__all__ = [
+    "manifold_complexity",
+    "top_cliffs",
+    "calibration_curves",
+    "error_heatmaps"
+]

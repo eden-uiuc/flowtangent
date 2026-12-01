@@ -9,13 +9,13 @@
 
 # package imports
 
-from flowtangent.core._state_data import StateData
+from flowtangent.core.state_data import StateData
 from flowtangent.data.atmospheres import Atmosphere, USStandard1976
 from flowtangent.data.planets import Earth, Planet
 
 # FlowTangent imports
 from ...utils import field
-from ...utils.typing import TimeScalar, _
+from ...utils.typing import TimeScalar
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Freestream
@@ -80,25 +80,25 @@ class Freestream(StateData):
     atmosphere: Atmosphere = field(USStandard1976)
     planet: Planet = field(Earth)
 
-    speed: TimeScalar = _
-    altitude: TimeScalar = _
-    gravity: TimeScalar = _
+    speed: TimeScalar
+    altitude: TimeScalar
+    gravity: TimeScalar
 
-    speed_of_sound: TimeScalar = _
-    pressure: TimeScalar = _
-    temperature: TimeScalar = _
-    density: TimeScalar = _
+    speed_of_sound: TimeScalar
+    pressure: TimeScalar
+    temperature: TimeScalar
+    density: TimeScalar
 
-    dynamic_viscosity: TimeScalar = _
-    dynamic_pressure: TimeScalar = _
+    dynamic_viscosity: TimeScalar
+    dynamic_pressure: TimeScalar
 
-    stagnation_pressure: TimeScalar = _
-    stagnation_temperature: TimeScalar = _
+    stagnation_pressure: TimeScalar
+    stagnation_temperature: TimeScalar
 
-    mach_number: TimeScalar = _
-    reynolds_number: TimeScalar = _
+    mach_number: TimeScalar
+    reynolds_number: TimeScalar
 
-    delta_ISA: TimeScalar = _  # noqa: N815
-    gamma: TimeScalar = _
-    Cp: TimeScalar = _
-    R: TimeScalar = _
+    delta_ISA: TimeScalar
+    gamma: TimeScalar
+    Cp: TimeScalar
+    R: TimeScalar

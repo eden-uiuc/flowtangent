@@ -10,7 +10,9 @@ for inspecting and validating complex PyTree structures prior to JIT compilation
 
 from __future__ import annotations
 
+import copy
 import os
+import dataclasses
 from collections import deque
 from dataclasses import dataclass
 from functools import partial
@@ -44,9 +46,113 @@ from jax.tree_util import (
 # FLOWTANGENT WRAPPERS
 # -----------------------------------------------------------------------------
 
+def _is_static_attr(obj: Any, attr_name: str) -> bool:
+    """Return True if `attr_name` on dataclass/eqx.Module `obj` is marked static."""
+    if not dataclasses.is_dataclass(obj):
+        return False
+    for f in dataclasses.fields(obj):
+        if f.name == attr_name:
+            # Equinox stores static=True in field metadata or aux_data
+            if f.metadata.get("static", False):
+                return True
+            try:
+                leaves_with_field, _ = jax.tree_util.tree_flatten(
+                    getattr(obj, attr_name), is_leaf=lambda x: x is getattr(obj, attr_name)
+                )
+                # Static fields are omitted when filtering array leaves
+                arr_leaves, _ = eqx.filter(obj, eqx.is_array, is_leaf=lambda x: False)
+                return getattr(arr_leaves, attr_name, None) is None and leaves_with_field is not None
+            except Exception:
+                return False
+    return False
+
+def _set_attr_or_item(container: Any, step: Any, value: Any) -> Any:
+    """Return a new container with `step` (str attr name or int/slice index) set to `value`."""
+    if isinstance(step, str):
+        if dataclasses.is_dataclass(container):
+            field_map = {f.name: f for f in dataclasses.fields(container)}
+            if step in field_map and field_map[step].init:
+                return dataclasses.replace(container, **{step: value})  #type: ignore
+            cloned = copy.copy(container)
+            object.__setattr__(cloned, step, value)
+            return cloned
+        cloned = copy.copy(container)
+        setattr(cloned, step, value)
+        return cloned
+
+    if isinstance(step, (int, np.integer)):
+        idx = int(step)
+        if isinstance(container, tuple):
+            return container[:idx] + (value,) + container[idx + 1 :]
+        if isinstance(container, list):
+            new_list = list(container)
+            new_list[idx] = value
+            return new_list
+        if hasattr(container, "at"):
+            return container.at[idx].set(value)
+
+    if isinstance(step, slice):
+        if isinstance(container, tuple):
+            return container[: step.start] + tuple(value) + container[step.stop :]
+        if isinstance(container, list):
+            new_list = list(container)
+            new_list[step] = value
+            return new_list
+        if hasattr(container, "at"):
+            return container.at[step].set(value)
+
+    raise TypeError(f"Unsupported path step {step!r} on {type(container).__name__}.")
+
+def _get_step(container: Any, step: Any) -> Any:
+    if isinstance(step, str):
+        return getattr(container, step)
+    if isinstance(step, (int, np.integer, slice)):
+        return container[step]
+    raise TypeError(f"Unsupported path step {step!r} on {type(container).__name__}.")
+
+def _apply_canonical_static_update(root: Any, actual_path: Any, new_val: Any) -> Any:
+    """Rebuild `root` along `actual_path`'s canonical steps to set a static target."""
+    steps = getattr(actual_path, "steps", getattr(actual_path, "path", None))
+    if not steps:
+        raise ValueError("Canonical TreePath must expose `steps` or `path` to rebuild static fields.")
+
+    if actual_path.path_slice != slice(None):
+        parent_steps = steps[:-1]
+        leaf_step = steps[-1]
+        spine = []
+        curr = root
+        for s in parent_steps:
+            spine.append((curr, s))
+            curr = _get_step(curr, s)
+        target_arr = _get_step(curr, leaf_step)
+        updated_leaf = target_arr.at[actual_path.path_slice].set(new_val)
+        rebuilt = _set_attr_or_item(curr, leaf_step, updated_leaf)
+    else:
+        spine = []
+        curr = root
+        for s in steps[:-1]:
+            spine.append((curr, s))
+            curr = _get_step(curr, s)
+        rebuilt = _set_attr_or_item(curr, steps[-1], new_val)
+
+    for parent, step in reversed(spine):
+        rebuilt = _set_attr_or_item(parent, step, rebuilt)
+
+    return rebuilt
+
+def _targets_static(root: Any, actual_path: Any) -> bool:
+    """Check whether the leaf referenced by `actual_path` is a static field."""
+    steps = getattr(actual_path, "steps", getattr(actual_path, "path", None))
+    if not steps:
+        return False
+    curr = root
+    for s in steps[:-1]:
+        curr = _get_step(curr, s)
+    last = steps[-1]
+    return isinstance(last, str) and _is_static_attr(curr, last)
 
 @overload
-def update(obj: Any, where_or_updates: Callable, val: Any, **kwargs) -> Any: ...
+def update(obj: Any, where_or_updates: Callable, val: Any, update_static:bool, **kwargs) -> Any: ...
 
 
 @overload
@@ -54,10 +160,10 @@ def update(obj: Any, where_or_updates: TreePath | tuple | Sequence[TreePath | tu
 
 
 @overload
-def update(obj: Any, where_or_updates: str, val: Any, **kwargs) -> Any: ...
+def update(obj: Any, where_or_updates: Any, val: Any, update_static:bool=False, **kwargs) -> Any: ...
 
 
-def update(obj, where_or_updates, val=None, **kwargs):
+def update(obj, where_or_updates, val=None, update_static = False, **kwargs):
     """FlowTangent wrapper for `eqx.tree_at` with simplified string/tuple pathing.
 
     Allows updating nested PyTree attributes using standard dot-notation strings,
@@ -126,21 +232,39 @@ def update(obj, where_or_updates, val=None, **kwargs):
     # Canonicalize and apply
     actual_paths = [get_actual_path(obj, p) for p in paths]
 
-    new_leaves = []
+    static_indices = [i for i, p in enumerate(actual_paths) if _targets_static(obj, p)]
+    if static_indices and not update_static:
+        bad_paths = [paths[i] for i in static_indices]
+        raise ValueError(
+            f"Target(s) {bad_paths} resolve to static fields. Pass `update_static=True` "
+            "to rebuild the parent PyTree with updated static values."
+        )
+
+    curr_obj = obj
+    dynamic_pairs: list[tuple[Any, Any]] = []
+
     for idx, p in enumerate(actual_paths):
         val = paths[idx].value
-        if p.path_slice != slice(None):
-            real_parent = get_parent_target(obj, p)
-            new_leaves.append(real_parent.at[p.path_slice].set(paths[idx].value))
+        if idx in static_indices:
+            curr_obj = _apply_canonical_static_update(curr_obj, p, val)
         else:
-            new_leaves.append(paths[idx].value)
+            dynamic_pairs.append((p, val))
 
-    new_leaves = tuple(new_leaves)
+    if not dynamic_pairs:
+        return curr_obj
 
-    where_fn = partial(get_all_parents, input_map=actual_paths)
+    new_leaves = []
+    dyn_paths = []
+    for p, val in dynamic_pairs:
+        dyn_paths.append(p)
+        if p.path_slice != slice(None):
+            real_parent = get_parent_target(curr_obj, p)
+            new_leaves.append(real_parent.at[p.path_slice].set(val))
+        else:
+            new_leaves.append(val)
 
-    return eqx.tree_at(where_fn, obj, new_leaves, **kwargs)
-
+    where_fn = partial(get_all_parents, input_map=dyn_paths)
+    return eqx.tree_at(where_fn, curr_obj, tuple(new_leaves), **kwargs)
 
 # -----------------------------------------------------------------------------
 # CORE PYTREE UTILITIES
@@ -252,7 +376,7 @@ class TreePath:
 
     def _snip_lead(self) -> "TreePath":
         """Returns a new TreePath with the first path element removed."""
-        return update(self, lambda p: p.path, self.path[1:])
+        return update(self, lambda p: p.path, self.path[1:])  #type: ignore
 
     def as_item(self) -> tuple[str, Any]:
         """Returns the path and value as a 2-tuple."""
@@ -296,7 +420,7 @@ def get_actual_path(obj: Any, path: str | tuple | TreePath) -> TreePath:
             actual_keys.append(key)
             current = getattr(current, key)
         else:
-            if isinstance(current, jax.core.Tracer):
+            if isinstance(current, jax.core.Tracer):  #type: ignore
                 raise RuntimeError(
                     f"Cannot resolve virtual attribute '{key}' on a JAX tracer. "
                     "Virtual paths (via bookkeeping or subcomponent aliases) are "

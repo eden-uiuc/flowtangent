@@ -30,10 +30,6 @@ _ = cast(Any, _Placeholder())
 
 # FT Metatypes
 
-NameType = Union[str, None]
-"""Union[str, None]: Dummy type to allow names to be defaulted to \\
-    None for modules while still being parsed by registry."""
-
 TreePathLike = Union[TreePath, str, tuple[tuple | str | TreePath, Any, Optional[slice]]]
 """Union[TreePath, str, tuple]: Represents a valid selector for traversing and updating Equinox module trees."""
 

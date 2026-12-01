@@ -31,7 +31,7 @@ from ....data.propellants import JetA, Propellant
 
 # FlowTangent imports
 from ....utils import Module, field, io, method_field, static_field, update
-from ....utils.typing import NameType, ScalarFloat
+from ....utils.typing import ScalarFloat
 from ..lines import PACTLine
 from ..maps import _data as map_data
 from ..maps._classes import CompressorMap, TurbineMap
@@ -909,7 +909,7 @@ def _variable_nozzle_performance(
 
 
 class Nozzle(FlowNode):
-    name: NameType = field("Core Nozzle", static=True)
+    name: str | None = field("Core Nozzle", static=True)
     variable_exit: bool = field(False, static=True)
     diverging_section: bool = field(False, static=True)
 
@@ -1191,7 +1191,7 @@ class JetKinematics(Module):
 
 
 class TurbojetOpPoint[KinType: JetKinematics | FanKinematics](FlowOpPoint):
-    name: NameType = field("SLS", static=True)  # Sea-Level-Static operation point
+    name: str | None = field("SLS", static=True)  # Sea-Level-Static operation point
 
     # Performance Parameters
     thrust: ScalarFloat = 0.0

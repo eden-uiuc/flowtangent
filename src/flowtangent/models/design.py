@@ -16,13 +16,13 @@ from .. import utils as ftu
 from ..opt import _funcs as opt_funcs
 from ..utils import Module, TreePath, TreePathLike, field, method_field, static_field
 from ..utils.data import DataLoader, Dataset, StreamingDataset, LatentDataLoader, RandomSampler, random_split
-from ..utils.typing import NameType, _
+from ..utils.typing import _
 from .manifolds import Manifold
 from .surrogates import Surrogate, SurrogateEvaluation
 
 
 class Parameter(Module):
-    name: NameType = static_field("Parameter")
+    name: str | None = static_field("Parameter")
 
     path: Optional[TreePathLike] = None
 
@@ -1005,3 +1005,11 @@ class ActiveSpace(DesignSpace):
             return new_space.fit_models(**refit_kwargs)  # type: ignore
 
         return new_space  # type: ignore
+
+
+__all__ = [
+    "Parameter",
+    "Requirement",
+    "DesignSpace",
+    "ActiveSpace"
+]

@@ -1,15 +1,23 @@
 # src/flowtangent/utils/base.py
-import inspect
 import typing
-from typing import Any, dataclass_transform, get_args
-
 import equinox as eqx
+
+from typing import TYPE_CHECKING, TypeVar, ClassVar, Literal, Any, dataclass_transform, get_args, get_origin
+
+if TYPE_CHECKING:
+    from equinox._module._module import _ModuleMeta as _EqxModuleMeta
+else:
+    _EqxModuleMeta = type(eqx.Module)
+
+import sys
+import inspect
+import dataclasses
 import jax.numpy as jnp
 from beartype import beartype
 from beartype.typing import Callable
 from jaxtyping import jaxtyped
 
-from .typing import NameType, _Placeholder
+from .typing import _Placeholder
 
 
 def null_step(*args) -> tuple:
@@ -26,111 +34,207 @@ def null_step(*args) -> tuple:
     return args
 
 
-if typing.TYPE_CHECKING:
-    T = typing.TypeVar("T")
 
-    # Overload 1: If passed a class/callable, Pylance binds it to 'default_factory'
-    @typing.overload
-    def field(default_factory: Callable[[], T], as_func: bool = False, **kwargs) -> T: ...
+T = TypeVar("T")
 
-    # Overload 2: If passed a standard value, Pylance binds it to 'default'
-    @typing.overload
-    def field(default: T, as_func: bool = False, **kwargs) -> T: ...
+# --- field ---
+@typing.overload
+def field(
+    default_factory: type[T] | Callable[[], T],
+    as_func: Literal[False] = False,
+    *,
+    init: bool = True,
+    kw_only: bool = ...,
+    static: bool = False,
+    **kwargs: Any,
+) -> T: ...
 
 
-def field(initializer: typing.Any = None, as_func: bool = False, **kwargs):
-    """Smart wrapper for `eqx.field` that automatically routes to `default` or `default_factory`.
+@typing.overload
+def field(
+    default: T,
+    as_func: bool = False,
+    *,
+    init: bool = True,
+    kw_only: bool = ...,
+    static: bool = False,
+    **kwargs: Any,
+) -> T: ...
 
-    Prevents common JAX/Equinox instantiation errors by automatically catching mutable standard
-    types (lists, dicts, sets) and JAX arrays, routing them to factories or rejecting them safely.
 
-    Args:
-        initializer (Any, optional): The default value, class, or factory function. Defaults to None.
-        as_func (bool, optional): If True, forces the initializer to be treated as a factory lambda,
-            even if it is a standard value. Defaults to False.
-        **kwargs: Additional keyword arguments passed directly to `eqx.field` (e.g., `static=True`).
+@typing.overload
+def field(
+    *,
+    init: bool = True,
+    kw_only: bool = ...,
+    static: bool = False,
+    **kwargs: Any,
+) -> Any: ...
 
-    Raises:
-        ValueError: If a standard mutable instance (list, dict, set) is passed instead of a factory.
 
-    Returns:
-        dataclasses.Field: A configured Equinox field.
-    """
+def field(*args: Any, **kwargs: Any) -> Any:
+    """Smart wrapper for `eqx.field` that automatically routes to `default` or `default_factory`."""
+    as_func: bool = kwargs.pop("as_func", False)
+    if len(args) > 2:
+        raise TypeError(f"field() takes at most 2 positional arguments ({len(args)} given)")
+    if len(args) == 2:
+        as_func = args[1]
+
+    if len(args) >= 1:
+        initializer = args[0]
+    elif "default" in kwargs:
+        initializer = kwargs.pop("default")
+    else:
+        # Handles zero-arg `field()`, `field(kw_only=False)`, or explicit `field(default_factory=...)`
+        return eqx.field(**kwargs)
+
     if as_func:
         return eqx.field(default_factory=lambda: initializer, **kwargs)
     if callable(initializer):
         return eqx.field(default_factory=initializer, **kwargs)
     if isinstance(initializer, (list, dict, set)):
         raise ValueError(
-            f"Mutable instance {initializer} passed to init_field. "
+            f"Mutable instance {initializer} passed to field. "
             "Pass the uninstantiated class (e.g., list) or a lambda instead."
         )
     if isinstance(initializer, jnp.ndarray):
         return eqx.field(default_factory=lambda: initializer, **kwargs)
     return eqx.field(default=initializer, **kwargs)
 
+# --- static_field ---
+@typing.overload
+def static_field(
+    default_factory: Callable[[], T],
+    as_func: Literal[False] = False,
+    *,
+    init: bool = True,
+    kw_only: bool = ...,
+    **kwargs: Any,
+) -> T: ...
 
-def static_field(*args, **kwargs):
-    """Alias for creating static fields in Equinox modules.
 
-    Static fields are ignored by JAX transformations (like `jit` and `grad`) and are treated
-    as metadata rather than differentiable array leaves.
+@typing.overload
+def static_field(
+    default: T,
+    as_func: bool = False,
+    *,
+    init: bool = True,
+    kw_only: bool = ...,
+    **kwargs: Any,
+) -> T: ...
 
-    Args:
-        *args: Positional arguments passed to `field`.
-        **kwargs: Keyword arguments passed to `field`.
 
-    Returns:
-        dataclasses.Field: An Equinox field marked as static.
-    """
+def static_field(*args: Any, **kwargs: Any) -> Any:
+    """Alias for creating static fields in Equinox modules."""
     return field(*args, static=True, **kwargs)
 
 
-def method_field(*args, **kwargs):
-    """Alias for fields holding callables or methods without triggering instantiation.
+# --- method_field ---
+def method_field(
+    default: T,
+    *,
+    init: bool = True,
+    kw_only: bool = True,
+    **kwargs: Any,
+) -> T: 
+    """Alias for fields holding callables or classes without triggering factory evaluation."""
+    return field(default, as_func=True, static=True, **kwargs)
 
-    Forces the callable to be stored statically and wrapped in a lambda factory to prevent
-    Equinox from attempting to evaluate it during class initialization.
+# --- private_field ---
+def private_field(
+    default: Any = dataclasses.MISSING,
+    *,
+    as_func: bool = False,
+    init: Literal[False] = False,
+    **kwargs: Any,
+) -> Any:
+    """Alias for non-init private state fields in Equinox modules."""
+    if default is dataclasses.MISSING:
+        return field(as_func=as_func, init=init, **kwargs)
+    return field(default, as_func=as_func, init=init, **kwargs)
 
-    Args:
-        *args: Positional arguments passed to `field`.
-        **kwargs: Keyword arguments passed to `field`.
 
-    Returns:
-        dataclasses.Field: An Equinox field storing a function/method.
-    """
-    return field(*args, as_func=True, static=True, **kwargs)
-
-
-def empty_array(shape: tuple | int = 0, dtype: Any = float, **kwargs):
-    """Syntactic sugar for instantiating an empty JAX array field in an Equinox module.
-
-    Args:
-        shape (tuple | int, optional): The dimensions of the empty array. Defaults to 0.
-        dtype (Any, optional): The numerical data type of the array. Defaults to float.
-        **kwargs: Additional keyword arguments passed to `field`.
-
-    Returns:
-        dataclasses.Field: A field configured to generate a `jnp.empty` array on instantiation.
-    """
-    return field(lambda: jnp.empty(shape, dtype=dtype), **kwargs)
+# --- empty_array ---
+def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: Any) -> Any:
+    """Syntactic sugar for instantiating an empty JAX array field in an Equinox module."""
+    resolved_shape = (shape,) if isinstance(shape, int) else shape
+    return field(lambda: jnp.empty(resolved_shape, dtype=dtype), **kwargs)
 
 
 FLOWTANGENT_REGISTRY = {}
 
+def _resolve_class_annotations(namespace: dict[str, Any]) -> dict[str, Any]:
+    """Read class annotations, supporting Python 3.14+ deferred annotations."""
+    annotations = namespace.get("__annotations__", {})
+    if not annotations and "__annotate_func__" in namespace:
+        import annotationlib
 
-@dataclass_transform(field_specifiers=(eqx.field, static_field, method_field))
-class Module(eqx.Module):
+        annotate = annotationlib.get_annotate_from_class_namespace(namespace)
+        if annotate is not None:
+            annotations = annotationlib.call_annotate_function(
+                annotate, annotationlib.Format.FORWARDREF
+            )
+    return annotations
+
+def _is_non_field_hint(hint: Any) -> bool:
+    """Skip ClassVar and KW_ONLY pseudo-annotations."""
+    origin = get_origin(hint)
+    if origin is ClassVar or hint is ClassVar or hint is dataclasses.KW_ONLY:
+        return True
+    if isinstance(hint, str):
+        s = hint.strip()
+        return (
+            s == "ClassVar"
+            or s.startswith(("ClassVar[", "typing.ClassVar"))
+            or s in ("KW_ONLY", "dataclasses.KW_ONLY")
+        )
+    return False
+
+@dataclass_transform(
+    kw_only_default=True,
+    field_specifiers=(eqx.field, private_field),
+)
+class ModuleMeta(_EqxModuleMeta):
+    """Metaclass for ft.Module that defaults all declard fields to kw_only=True."""
+
+    def __new__(mcs, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):
+        annotations = _resolve_class_annotations(namespace)
+
+        for key, hint in annotations.items():
+            if key.startswith("__") or _is_non_field_hint(hint):
+                continue
+            if key not in namespace:
+                namespace[key] = eqx.field(kw_only=kw_only)
+            else:
+                val = namespace[key]
+                if isinstance(val, dataclasses.Field):
+                    # Allow for explicit 'kw_only=False' or 'init=False'
+                    if val.init and val.kw_only is dataclasses.MISSING:
+                        val.kw_only = kw_only
+                elif not isinstance(val, (staticmethod, classmethod, property)) and not inspect.isfunction(val):
+                    namespace[key] = eqx.field(default=val, kw_only=kw_only)
+
+        return super().__new__(mcs, name, bases, namespace, **kwargs)
+
+    def __init__(cls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):
+        # Consume `kw_only` here too, since Python passes class kwargs to both __new__ and __init__
+        super().__init__(name, bases, namespace, **kwargs)
+
+class _ModuleRoot(eqx.Module, metaclass=ModuleMeta):
+    """Internal root binding ModuleMeta so Pylance treats Module itself as a dataclass."""
+    pass
+
+class Module(_ModuleRoot):
     """Base class for all FlowTangent models, components, and state data structures.
 
     Extends `eqx.Module` by providing automatic class registration for serialization/I/O,
     dynamic name-to-attribute conversion, and automatic runtime type-checking injection.
 
     Attributes:
-        name (NameType): A static string identifier for the module. Defaults to the class name.
+        name (str | None): A static string identifier for the module. Defaults to the class name.
     """
 
-    name: NameType = static_field(None)
+    name: str | None = static_field(None)
 
     def __check_init__(self):
         """Post-initialization hook to ensure a valid name attribute exists."""
@@ -149,9 +253,9 @@ class Module(eqx.Module):
         Raises:
             ValueError: If a class with the same name is already registered from a different module.
         """
-        # Prevent kw_only being passed to object.__init_subclass__
-        # It's used in eqx._ModuleMeta.__new__ only
-        kwargs.pop("kw_only", None)
+
+        if cls.__name__.startswith("_"):
+            return super().__init_subclass__(**kwargs)
 
         if cls.__name__ in FLOWTANGENT_REGISTRY:
             existing_cls = FLOWTANGENT_REGISTRY[cls.__name__]
@@ -221,49 +325,5 @@ class Module(eqx.Module):
         return str(actual_name).replace(" ", "_").lower()
 
 
-class StateDataMeta(type(Module)):
-    """Metaclass for FlowTangent State definitions to handle missing or placeholder initialization.
 
-    Intercepts the creation of state dataclasses. If an attribute is typed as a JAX array but
-    lacks a default value (or uses `_Placeholder`), this metaclass automatically injects an
-    `empty_array` factory with the correct deduced shape prior to Equinox initialization.
-    """
 
-    def __new__(mcs, name, bases, namespace):
-        """Creates the new state class with injected array defaults.
-
-        Supports Python 3.14+ deferred annotations by explicitly resolving `__annotate_func__`
-        via `annotationlib` before parsing the hints.
-        """
-        ### ADDED
-        annotations = namespace.get("__annotations__", {})
-        # Python 3.14 defers class annotations instead of putting them directly
-        # in the namespace. Resolve them before replacing placeholder defaults.
-        if not annotations and "__annotate_func__" in namespace:
-            import annotationlib
-
-            annotate = annotationlib.get_annotate_from_class_namespace(namespace)
-            if annotate is not None:
-                annotations = annotationlib.call_annotate_function(annotate, annotationlib.Format.FORWARDREF)
-        ####
-        for key, hint in annotations.items():
-            if key.startswith("__"):
-                continue
-
-            args = get_args(hint)
-            hint_str = str(hint) + "".join(str(a) for a in args)
-
-            # Check if it has NO default OR if the user used the Ellipsis placeholder
-            val = namespace.get(key)
-            if key not in namespace or isinstance(val, _Placeholder):
-                if "ndarray" in hint_str or "Array" in hint_str:
-                    # Deduce the correct placeholder shape directly from the type hint
-                    shape = (0,)
-                    if "time 1" in hint_str:
-                        shape = (0, 1)
-                    elif "time 3" in hint_str:
-                        shape = (0, 3)
-
-                    namespace[key] = empty_array(shape)
-
-        return super().__new__(mcs, name, bases, namespace)

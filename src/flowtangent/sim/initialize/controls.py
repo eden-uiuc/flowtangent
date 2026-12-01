@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 
 from flowtangent.components import Wing
-from flowtangent.core._state_data._controls import Control, SurfaceControl
+from flowtangent.core.state_data._controls import Control, SurfaceControl
 
 from ...utils import update
 

@@ -1,13 +1,17 @@
-from typing import Any, Optional, TypeAlias
+from typing import Any, TypeAlias, Iterable
 from collections import defaultdict
+from pathlib import Path
 
 import equinox as eqx
 import jax
+import jax.numpy as jnp
 import optax
-from beartype.typing import Any, Callable, Literal
-from tqdm.auto import tqdm
 import plotly.graph_objects as go
-import numpy as np
+import sys
+import os
+import tempfile
+
+from beartype.typing import Any, Callable, Literal
 
 from ..utils import Module
 from ..utils.typing import _
@@ -15,131 +19,368 @@ from ..utils.data import DataLoader, LatentDataLoader, SlicedDataLoader
 
 _loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader
 
+# --- Training Logging ---
 
-def train_model(
-    model: Any, 
-    train_data: _loader,
-    loss_fn: Callable,
-    *,
-    learning_rate: float | optax.Schedule = 1e-3, 
-    epochs: int = 50,
+class TrainingLogger:
+    """Base no-op logger (Null Object pattern for logging_mode='off' or headless workers)."""
+
+    def on_train_start(self, epochs: int) -> None:
+        pass
+
+    def iter_batches(
+        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"
+    ) -> Iterable[Any]:
+        return data
+
+    def on_batch_end(self, step: int, loss: Any) -> None:
+        pass
+
+    def on_epoch_end(self, epoch: int, metrics: dict[str, float], model: Any = None) -> None:
+        pass
+
+    def on_train_end(self, history: dict[str, list[float]], model: Any = None) -> None:
+        pass
+
+
+class TerminalLogger(TrainingLogger):
+    """CLI tqdm progress bars with throttled GPU host syncs and optional HTML plot export."""
+
+    def __init__(
+        self,
+        log_every_n_steps: int = 25,
+        save_plot_path: str | None = None,
+    ):
+        from tqdm import tqdm
+
+        self._tqdm = tqdm
+        self.log_every_n_steps = log_every_n_steps
+        self.save_plot_path = save_plot_path
+        self._epoch_bar: Any = None
+        self._batch_bar: Any = None
+
+    def on_train_start(self, epochs: int) -> None:
+        self._epoch_bar = self._tqdm(total=epochs, desc="Training", dynamic_ncols=True)
+
+    def iter_batches(
+        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"
+    ) -> Iterable[Any]:
+        label = "Train" if stage == "train" else "Val"
+        desc = "Compiling XLA..." if (epoch == 0 and stage == "train") else f"Epoch {epoch + 1} [{label}]"
+        self._batch_bar = self._tqdm(data, desc=desc, leave=False, dynamic_ncols=True)
+        try:
+            for batch in self._batch_bar:
+                yield batch
+        finally:
+            self._batch_bar.close()
+            self._batch_bar = None
+
+    def on_batch_end(self, step: int, loss: Any) -> None:
+        if self._batch_bar is None:
+            return
+        if step == 0:
+            self._batch_bar.set_description("Running Batches")
+        # Throttle .item() calls so JAX dispatches GPU kernels asynchronously
+        if step % self.log_every_n_steps == 0:
+            self._batch_bar.set_postfix(loss=f"{float(loss):.4g}", refresh=False)
+
+    def on_epoch_end(self, epoch: int, metrics: dict[str, float]) -> None:
+        if self._epoch_bar is None:
+            return
+        postfix = {"train": f"{metrics['train_loss']:.4g}"}
+        if "val_loss" in metrics:
+            postfix["val"] = f"{metrics['val_loss']:.4g}"
+        self._epoch_bar.set_postfix(postfix, refresh=False)
+        self._epoch_bar.update(1)
+
+    def on_train_end(self, history: dict[str, list[float]]) -> None:
+        if self._epoch_bar is not None:
+            self._epoch_bar.close()
+        if self.save_plot_path and history.get("train_loss"):
+            fig = _build_convergence_figure(history)
+            fig.write_html(self.save_plot_path)
+            self._tqdm.write(f"Training complete. Convergence saved to '{self.save_plot_path}'.")
+
+
+class NotebookLogger(TerminalLogger):
+    """Jupyter logger with notebook tqdm bars and live convergence updates."""
+
+    def __init__(self, plot_every: int = 1, log_every_n_steps: int = 25):
+        from tqdm.notebook import tqdm as notebook_tqdm
+
+        super().__init__(log_every_n_steps=log_every_n_steps, save_plot_path=None)
+        self._tqdm = notebook_tqdm
+        self.plot_every = plot_every
+        self._history: dict[str, list[float]] = defaultdict(list)
+        self._widget: Any = None
+        self._display_handle: Any = None
+
+    def on_train_start(self, epochs: int) -> None:
+        from IPython.display import display
+
+        super().on_train_start(epochs)
+        # Try FigureWidget first; fall back to DisplayHandle if anywidget/ipywidgets is unavailable
+        try:
+            self._widget = go.FigureWidget(_build_convergence_figure({}))
+            display(self._widget)
+        except Exception:
+            self._widget = None
+            self._display_handle = display(_build_convergence_figure({}), display_id=True)
+
+    def on_epoch_end(self, epoch: int, metrics: dict[str, float]) -> None:
+        super().on_epoch_end(epoch, metrics)
+        for k, v in metrics.items():
+            if k != "epoch":
+                self._history[k].append(v)
+
+        if (epoch + 1) % self.plot_every != 0:
+            return
+
+        epochs_x = tuple(range(1, len(self._history["train_loss"]) + 1))
+        train_y = tuple(self._history["train_loss"])
+        val_y = tuple(self._history.get("val_loss", ()))
+        all_vals = train_y + val_y
+        y_scale = "log" if (all_vals and min(all_vals) > 0.0) else "linear"
+
+        if self._widget is not None:
+            with self._widget.batch_update():
+                self._widget.data[0].x = epochs_x
+                self._widget.data[0].y = train_y
+                if val_y:
+                    self._widget.data[1].x = epochs_x
+                    self._widget.data[1].y = val_y
+                self._widget.layout.yaxis.type = y_scale
+        elif self._display_handle is not None:
+            self._display_handle.update(_build_convergence_figure(self._history))
+
+def _in_ray_tune_session() -> bool:
+    """Return True only when executing inside an active Ray Tune trial worker."""
+    try:
+        from ray import tune
+
+        return bool(tune.get_context().get_trial_id())
+    except Exception:
+        return False
+
+
+class RayTuneLogger(TrainingLogger):
+    """Reports epoch metrics and optional Equinox checkpoints to Ray Tune."""
+
+    def __init__(
+        self,
+        checkpoint_every: int | None = None,
+        checkpoint_at_end: bool = False,
+        checkpoint_filename: str = "model.eqx",
+        save_fn: Callable[[Any, Path], None] | None = None,
+        metric_filter: Callable[[str], bool] | None = None,
+    ):
+        """
+        Args:
+            checkpoint_every: Save and attach a Checkpoint every N epochs (None disables periodic saves).
+            checkpoint_at_end: If True, saves a final checkpoint when training finishes.
+            checkpoint_filename: Filename written inside the Ray Checkpoint directory.
+            save_fn: Optional custom serializer `(model, filepath) -> None`. Defaults to `eqx.tree_serialise_leaves`.
+            metric_filter: Optional predicate filtering which metric keys get sent to Tune.
+        """
+        self.checkpoint_every = checkpoint_every
+        self.checkpoint_at_end = checkpoint_at_end
+        self.checkpoint_filename = checkpoint_filename
+        self.save_fn = save_fn or (lambda m, p: eqx.tree_serialise_leaves(p, m))
+        self.metric_filter = metric_filter
+        self._last_metrics: dict[str, float] = {}
+        self._reported_end_ckpt: bool = False
+
+    def _filter_metrics(self, metrics: dict[str, float]) -> dict[str, float]:
+        if self.metric_filter is None:
+            return dict(metrics)
+        return {k: v for k, v in metrics.items() if self.metric_filter(k)}
+
+    def _report_with_optional_checkpoint(
+        self, metrics: dict[str, float], model: Any, save_ckpt: bool
+    ) -> None:
+        if not _in_ray_tune_session():
+            return
+
+        from ray import tune
+        from ray.tune import Checkpoint
+
+        payload = self._filter_metrics(metrics)
+        if save_ckpt and model is not None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                ckpt_file = Path(tmpdir) / self.checkpoint_filename
+                self.save_fn(model, ckpt_file)
+                tune.report(payload, checkpoint=Checkpoint.from_directory(tmpdir))
+        else:
+            tune.report(payload)
+
+    def on_epoch_end(
+        self, epoch: int, metrics: dict[str, float], model: Any = None
+    ) -> None:
+        self._last_metrics = metrics
+        should_ckpt = (
+            self.checkpoint_every is not None
+            and self.checkpoint_every >= 1
+            and (epoch + 1) % self.checkpoint_every == 0
+        )
+        self._reported_end_ckpt = should_ckpt
+        self._report_with_optional_checkpoint(metrics, model, save_ckpt=should_ckpt)
+
+    def on_train_end(
+        self, history: dict[str, list[float]], model: Any = None
+    ) -> None:
+        # Ensure final weights are saved on early stop or when epochs % checkpoint_every != 0
+        if self.checkpoint_at_end and not self._reported_end_ckpt and self._last_metrics:
+            self._report_with_optional_checkpoint(self._last_metrics, model, save_ckpt=True)
+
+
+def load_tune_checkpoint(
+    skeleton_model: Any,
+    checkpoint: Any,
+    checkpoint_filename: str = "model.eqx",
+) -> Any:
+    """Restore a fitted Equinox model from a `ray.tune.Result.checkpoint`."""
+    with checkpoint.as_directory() as ckpt_dir:
+        return eqx.tree_deserialise_leaves(Path(ckpt_dir) / checkpoint_filename, skeleton_model)
+
+
+def _build_convergence_figure(history: dict[str, list[float]]) -> go.Figure:
+    train_y = history.get("train_loss", [])
+    val_y = history.get("val_loss", [])
+    epochs_x = list(range(1, len(train_y) + 1))
+    all_vals = train_y + val_y
+    y_scale = "log" if (all_vals and min(all_vals) > 0.0) else "linear"
+
+    fig = go.Figure()
+    fig.add_scatter(x=epochs_x, y=train_y, mode="lines", name="Train Loss", line=dict(color="#0072B2", width=2))
+    fig.add_scatter(x=epochs_x, y=val_y, mode="lines", name="Val Loss", line=dict(color="#D55E00", width=2, dash="dash"))
+    fig.update_layout(
+        title="Training Convergence",
+        xaxis_title="Epoch",
+        yaxis_title="Loss",
+        yaxis_type=y_scale,
+        template="plotly_white",
+        height=340,
+        margin=dict(l=55, r=30, t=45, b=45),
+    )
+    return fig
+
+
+def resolve_logger(
+    mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",
     plot_every: int = 1,
-    logging_mode: Literal["off", "auto", "notebook", "terminal"] = "auto",
-    stop_fn:Optional[Callable]=None,
-    test_data: Optional[_loader],
-):
-    # 1. Environment Auto-Detection
-    if logging_mode == "auto":
+    log_every_n_steps: int = 25,
+    save_plot_path: str | None = None,
+) -> TrainingLogger:
+    if isinstance(mode, TrainingLogger):
+        return mode
+    if mode == "off":
+        return TrainingLogger()
+    if mode == "ray":
+        return RayTuneLogger()
+
+    if mode == "auto":
+        # Silence automatically inside Ray Tune workers or non-interactive batch jobs
+        if _in_ray_tune_session():
+            return RayTuneLogger()
+        if any(k.startswith(("RAY_", "TUNE_")) for k in os.environ):
+            return TrainingLogger()
         try:
             from IPython import get_ipython
-            # ZMQInteractiveShell means Jupyter Notebook/Lab or Colab
-            shell = get_ipython().__class__.__name__
-            logging_mode = "notebook" if shell == 'ZMQInteractiveShell' else "terminal"
-        except (NameError, ImportError, AttributeError):
-            logging_mode = "terminal"
 
-    # 2. Setup Optax & JIT
-    optimizer = optax.adam(learning_rate)
-    opt_state = optimizer.init(eqx.filter(model, eqx.is_array))
+            shell = get_ipython().__class__.__name__
+            if shell == "ZMQInteractiveShell":
+                print("Initiating Notebook Logging...")
+                return NotebookLogger(plot_every=plot_every, log_every_n_steps=log_every_n_steps)
+        except (NameError, ImportError, AttributeError):
+            pass
+        if not sys.stdout.isatty():
+            return TrainingLogger()
+        print("Initiating Terminal Logging...")
+        return TerminalLogger(log_every_n_steps=log_every_n_steps, save_plot_path=save_plot_path)
+
+    if mode == "notebook":
+        return NotebookLogger(plot_every=plot_every, log_every_n_steps=log_every_n_steps)
+    return TerminalLogger(log_every_n_steps=log_every_n_steps, save_plot_path=save_plot_path)
+
+# --- Model Training --- 
+
+def train_model(
+    model: Any,
+    train_data: _loader | Any,
+    loss_fn: Callable,
+    *,
+    learning_rate: float | optax.Schedule = 1e-3,
+    optimizer: optax.GradientTransformation | None = None,
+    epochs: int = 50,
+    plot_every: int = 1,
+    log_every_n_steps: int = 25,
+    save_plot_path: str | None = None,
+    logging_mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",
+    stop_fn: Callable[[dict[str, float], Any], bool] | None = None,
+    test_data: "_loader | None" = None,
+) -> Any:
+    logger = resolve_logger(
+        logging_mode,
+        plot_every=plot_every,
+        log_every_n_steps=log_every_n_steps,
+        save_plot_path=save_plot_path,
+    )
+
+    tx = optimizer if optimizer is not None else optax.adam(learning_rate)
+    opt_state = tx.init(eqx.filter(model, eqx.is_array))
 
     @eqx.filter_jit
-    def make_step(current_model, opt_state, batch):
+    def make_step(current_model, current_opt_state, batch):
         (loss, metrics), grads = eqx.filter_value_and_grad(loss_fn, has_aux=True)(current_model, batch)
-        updates, updated_state = optimizer.update(grads, opt_state, current_model)
-        updated_model =  eqx.apply_updates(current_model, updates)
-        return updated_model, updated_state, loss, metrics
-    
-    # 3. Initialize Tracking
-    if logging_mode == "off":
-        pbar = range(epochs)
-    else:
-        pbar = tqdm(range(epochs), desc=f"Training Neural Model ({logging_mode} mode)")
-    
-    # Pre-allocate the live widget if in a notebook
-    if logging_mode == "notebook":
-        from IPython.display import display
-        fig = go.FigureWidget()
-        fig.add_scatter(y=[], mode='lines', name='Loss', line=dict(color='#2563eb'))
-        fig.update_layout(title="Training Convergence", yaxis_type="log", template="plotly_white")
-        display(fig)
+        updates, next_opt_state = tx.update(grads, current_opt_state, current_model)
+        next_model = eqx.apply_updates(current_model, updates)
+        return next_model, next_opt_state, loss, metrics
 
-    # 4. Training Loop
-    for epoch in pbar:
-        
-        # Initialize tracking
-        train_trackers = defaultdict(list)
+    @eqx.filter_jit
+    def eval_step(current_model, batch):
+        return loss_fn(current_model, batch)
 
-        if logging_mode=="off":  # Just iterate over the data
-            batch_pbar = train_data
-        else:  # Set up TQDM progress par
-            batch_pbar = tqdm(train_data, leave=False)
-        
-        for i, batch in enumerate(batch_pbar):
+    def _reduce_epoch(trackers: dict[str, list[jax.Array]], prefix: str) -> dict[str, float]:
+        return {f"{prefix}_{k}": float(jnp.mean(jnp.stack(v))) for k, v in trackers.items()}
 
-            if not logging_mode=="off":
-                batch_pbar.set_description(f"Epoch {epoch+1} Batches")  #type: ignore
-                if epoch == 0 and i == 0:
-                    batch_pbar.set_description("Compiling XLA ...")  #type: ignore
+    history: dict[str, list[float]] = defaultdict(list)
+    logger.on_train_start(epochs)
 
-            model, opt_state, train_loss, train_metrics = make_step(model, opt_state, batch)
+    try:
+        for epoch in range(epochs):
+            train_trackers: dict[str, list[jax.Array]] = defaultdict(list)
+            for step, batch in enumerate(logger.iter_batches(train_data, epoch, stage="train")):
+                model, opt_state, train_loss, train_metrics = make_step(model, opt_state, batch)
+                logger.on_batch_end(step, train_loss)
+                train_trackers["loss"].append(train_loss)
+                for m, v in train_metrics.items():
+                    train_trackers[m].append(v)
 
-            if not logging_mode=="off":
-                batch_pbar.set_postfix({"Batch Loss": f"{train_loss.item():.4f}"})  #type: ignore
+            epoch_metrics: dict[str, float] = {
+                "epoch": float(epoch),
+                **_reduce_epoch(train_trackers, "train"),
+            }
 
-            # Update tracking
-            train_trackers["loss"].append(train_loss)
-            for m, v in train_metrics.items():
-                train_trackers[m].append(v)
+            if test_data is not None:
+                val_trackers: dict[str, list[jax.Array]] = defaultdict(list)
+                for batch in logger.iter_batches(test_data, epoch, stage="val"):
+                    val_loss, val_metrics = eval_step(model, batch)
+                    val_trackers["loss"].append(val_loss)
+                    for m, v in val_metrics.items():
+                        val_trackers[m].append(v)
+                epoch_metrics.update(_reduce_epoch(val_trackers, "val"))
 
-        epoch_metrics = {"epoch": epoch}
-        for m, v in train_trackers.items():
-            epoch_metrics[f"train_{m}"] = float(np.mean(v))  #type: ignore
+            for k, v in epoch_metrics.items():
+                if k != "epoch":
+                    history[k].append(v)
 
-        if test_data is not None:
-            test_trackers = defaultdict(list)
+            logger.on_epoch_end(epoch, epoch_metrics, model=model)
 
-            if logging_mode=="off":
-                test_pbar = test_data
-            else:
-                test_pbar = tqdm(test_data, leave=False)
-
-            for j, batch in enumerate(test_pbar):
-
-                if not logging_mode=="off":
-                    test_pbar.set_description(f"Epoch {epoch+1} Test Batches")  #type: ignore
-
-                (test_loss, test_metrics), _ = eqx.filter_jit(
-                    eqx.filter_value_and_grad(loss_fn, has_aux=True)
-                )(model, batch)
-                
-                test_trackers["loss"].append(test_loss)
-                for m, v in test_metrics.items():
-                    test_trackers[m].append(v)
-
-            for m, v in test_trackers.items():
-                epoch_metrics[m] = float(np.mean(v))  #type: ignore
-            
-        if not logging_mode=="off":
-            pbar.set_postfix({"Loss": f"{epoch_metrics["train_loss"]:.4f}"})  #type: ignore
-        
-        # Live update (Notebook only)
-        if logging_mode == "notebook" and (epoch + 1) % plot_every == 0:
-            with fig.batch_update():
-                fig.data[0].y.append(epoch_metrics["loss"])
-
-        if stop_fn is not None:
-            if stop_fn(train_metrics, model):
+            if stop_fn is not None and stop_fn(epoch_metrics, model):
                 break
+    finally:
+        logger.on_train_end(history, model=model)
 
-    # 5. Terminal Fallback
-    if logging_mode == "terminal":
-        final_fig = go.Figure(go.Scatter(y=epoch_metrics["loss"], mode='lines', line=dict(color='#2563eb')))
-        final_fig.update_layout(title="Training Convergence", yaxis_type="log", template="plotly_white")
-        final_fig.write_html("convergence.html")
-        tqdm.write("Training complete. Convergence plot saved to 'convergence.html'")
-
-    return model #, opt_state, train_loss, epoch_metrics
-
+    return model
 
 class TransformerBlock(Module):
     """A standard pre-norm transformer block."""

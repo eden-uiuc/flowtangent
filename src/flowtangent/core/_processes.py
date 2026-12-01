@@ -45,7 +45,6 @@ import numpy as np
 from ..utils import (
     MERMAID_STYLES,
     Module,
-    NameType,
     Partial,
     compute_tree_delta,
     field,
@@ -78,7 +77,7 @@ class ProcessStep(Module):
     def __init__(
         self,
         function: ProcessFunc | ProcessStep = null_step,
-        name: NameType = None,
+        name: str | None = None,
         *,
         _state_delta: Optional[State] = None,
         _system_delta: Optional[System] = None,
@@ -258,7 +257,7 @@ class Process(ProcessStep):
     def __init__(
         self,
         steps: Sequence[ProcessStep | ProcessFunc] = (),
-        name: NameType = "Process",
+        name: str | None = "Process",
         *,
         initial_step: int = 0,
         _initial_state: Optional[State] = None,

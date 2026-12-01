@@ -26,7 +26,6 @@ from typing import Any, Iterable, Optional
 import equinox as eqx
 import jax
 import jax.numpy as jnp
-import sklearn
 from beartype.typing import Callable
 
 from ...components.wings import Wing, WingSegment, WingSweeps
@@ -2213,7 +2212,7 @@ class FormFactors(Module):
 
 
 class SurrogateSettings(Module):
-    surrogate: Optional[Any] = field(sklearn.gaussian_process.GaussianProcessRegressor, static=True)
+    surrogate: Optional[Any]
 
     blend_transonic: bool = True
 

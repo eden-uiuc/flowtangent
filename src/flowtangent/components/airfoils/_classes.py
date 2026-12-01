@@ -10,12 +10,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np  # For loading from disk
 import plotly.graph_objects as go
+import plotly.io as pio
 
 # FlowTangent imports
 from flowtangent.utils import empty_array, field
 
 from ...core._component import Component
-from ...plots import plot_airfoil, styles
+from ...plots import airfoil as plot_airfoil
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Airfoil
@@ -405,7 +406,7 @@ class Airfoil(Component):
         show_markers: bool = False,
         show_raw: bool = False,
         show_camber: bool = False,
-        theme: go.layout.Template | str = styles.nord_dark,
+        theme: Optional[go.layout.Template | str] = None,
         save_path: Optional[str] = None,
         show: bool = False,
     ) -> go.Figure:
@@ -418,7 +419,7 @@ class Airfoil(Component):
             show_markers=show_markers,
             show_raw=show_raw,
             show_camber=show_camber,
-            theme=theme,
+            theme=theme if theme is not None else pio.templates.default,
             save_path=save_path,
             show=show,
         )
