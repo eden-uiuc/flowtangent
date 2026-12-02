@@ -110,5 +110,5 @@ __all__ = [
     "sim",
     "utils",
     "plots",
-    "geo"
+    "geo",
 ]
