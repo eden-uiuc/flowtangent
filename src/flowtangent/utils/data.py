@@ -336,15 +336,26 @@ class Dataset(Module):
                 UserWarning,
                 stacklevel=2,
             )
+        
+        root_len = len(self.proxy)
 
         if data is None:
-            data = jnp.full((len(self),), jnp.nan)
+            full_data = jnp.full((root_len,), jnp.nan)
         else:
             data = jnp.asarray(data)
             if len(data) != len(self):
                 raise ValueError(f"Data length {len(data)} != dataset length {len(self)}.")
+            if self._indices is None:
+                full_data = data
+        else:
+            full_data = jnp.full(
+                (root_len,) + data.shape[1:],
+                jnp.nan if jnp.issubdtype(data.dtype, jnp.floating) else 0,
+                dtype=data.dtype,
+            )
+            full_data = full_data.at[self._indices].set(data)
 
-        new_virtuals = {**self._virtual_columns, name: data}
+        new_virtuals = {**self._virtual_columns, name: full_data}
         return eqx.tree_at(lambda d: d._virtual_columns, self, new_virtuals)
 
     def compute_variable(self, name: str, expr_fn: Callable, chunk_size: int=1000, quiet: bool = False, **compute_kwargs):
