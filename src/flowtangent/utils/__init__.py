@@ -15,7 +15,6 @@ from .base import (
     field,
     static_field,
     method_field,
-    private_field,
     empty_array,
     Module,
 )
@@ -98,7 +97,6 @@ __all__ = [
     "field",
     "static_field",
     "method_field",
-    "private_field",
     "empty_array",
     "Module",
     "TreePath",

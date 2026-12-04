@@ -13,7 +13,7 @@ from flowtangent.core.state_data import StateData
 
 # FlowTangent imports
 from ...utils import field
-from ...utils.typing import TimeScalar, _
+from ...utils.typing import TimeScalar
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Aerodynamics
@@ -27,18 +27,18 @@ from ...utils.typing import TimeScalar, _
 
 
 class ComponentCoeffs(StateData):
-    total: TimeScalar = _
+    total: TimeScalar
 
-    wings: TimeScalar = _
-    fuselages: TimeScalar = _
-    nacelles: TimeScalar = _
+    wings: TimeScalar
+    fuselages: TimeScalar
+    nacelles: TimeScalar
 
 
 # Lift Coefficients ----------------------------------------
 
 
 class LiftCoeffs(StateData):
-    total: TimeScalar = _
+    total: TimeScalar
 
     inviscid: ComponentCoeffs = field(lambda: ComponentCoeffs(name="Inviscid Lift"))
     compressible: ComponentCoeffs = field(lambda: ComponentCoeffs(name="Compressible Lift"))
@@ -48,7 +48,7 @@ class LiftCoeffs(StateData):
 
 
 class InducedDrag(StateData):
-    total: TimeScalar = _
+    total: TimeScalar
 
     inviscid: ComponentCoeffs = field(lambda: ComponentCoeffs(name="Inviscid Induced Drag"))
     viscous: ComponentCoeffs = field(lambda: ComponentCoeffs(name="Viscous Induced Drag"))
@@ -57,7 +57,7 @@ class InducedDrag(StateData):
 
 
 class DragCoeffs(StateData):
-    total: TimeScalar = _
+    total: TimeScalar
 
     parasite: ComponentCoeffs = field(lambda: ComponentCoeffs(name="Parasite Drag"))
     compressible: ComponentCoeffs = field(lambda: ComponentCoeffs(name="Compressible Drag"))
@@ -71,9 +71,9 @@ class DragCoeffs(StateData):
 
 
 class MomentCoeffs(StateData):
-    pitch: TimeScalar = _
-    roll: TimeScalar = _
-    yaw: TimeScalar = _
+    pitch: TimeScalar
+    roll: TimeScalar
+    yaw: TimeScalar
 
 
 # All Coefficients -----------------------------------------
@@ -85,9 +85,9 @@ class AeroCoefficients(StateData):
 
     moments: MomentCoeffs = field(MomentCoeffs)
 
-    X: TimeScalar = _
-    Y: TimeScalar = _
-    Z: TimeScalar = _
+    X: TimeScalar
+    Y: TimeScalar
+    Z: TimeScalar
 
 
 # ----------------------------------------------------------
@@ -96,9 +96,9 @@ class AeroCoefficients(StateData):
 
 
 class AeroAngles(StateData):
-    alpha: TimeScalar = _  # Y-axis / angle of attack
-    beta: TimeScalar = _  # Z-axis / sideslip angle
-    phi: TimeScalar = _  # X-axis / roll angle
+    alpha: TimeScalar  # Y-axis / angle of attack
+    beta: TimeScalar  # Z-axis / sideslip angle
+    phi: TimeScalar  # X-axis / roll angle
 
 
 # ----------------------------------------------------------

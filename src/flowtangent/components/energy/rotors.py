@@ -14,7 +14,6 @@ import optimistix as optx
 from typing import Callable, Tuple
 
 from ...utils import method_field,  update
-from ...utils.typing import _
 
 # ----------------------------------------------------------------------------------------------------------------------
 # BEMT Pure Functions
@@ -178,8 +177,8 @@ def evaluate_rotor(
 
 class Rotor(PACTNode):
 
-    blade: Wing = _
-    radii: WingDimensions = _
+    blade: Wing
+    radii: WingDimensions
 
     polar_function: Optional[Callable] = method_field(None)
     

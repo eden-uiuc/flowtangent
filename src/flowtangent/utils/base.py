@@ -9,15 +9,13 @@ if TYPE_CHECKING:
 else:
     _EqxModuleMeta = type(eqx.Module)
 
-import sys
+
 import inspect
 import dataclasses
 import jax.numpy as jnp
 from beartype import beartype
 from beartype.typing import Callable
 from jaxtyping import jaxtyped
-
-from .typing import _Placeholder
 
 
 def null_step(*args) -> tuple:
@@ -140,19 +138,6 @@ def method_field(
     """Alias for fields holding callables or classes without triggering factory evaluation."""
     return field(default, as_func=True, static=True, **kwargs)
 
-# --- private_field ---
-def private_field(
-    default: Any = dataclasses.MISSING,
-    *,
-    as_func: bool = False,
-    init: Literal[False] = False,
-    **kwargs: Any,
-) -> Any:
-    """Alias for non-init private state fields in Equinox modules."""
-    if default is dataclasses.MISSING:
-        return field(as_func=as_func, init=init, **kwargs)
-    return field(default, as_func=as_func, init=init, **kwargs)
-
 
 # --- empty_array ---
 def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: Any) -> Any:
@@ -192,7 +177,7 @@ def _is_non_field_hint(hint: Any) -> bool:
 
 @dataclass_transform(
     kw_only_default=True,
-    field_specifiers=(eqx.field, private_field),
+    field_specifiers=(eqx.field,),
 )
 class ModuleMeta(_EqxModuleMeta):
     """Metaclass for ft.Module that defaults all declard fields to kw_only=True."""

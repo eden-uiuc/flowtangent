@@ -12,9 +12,8 @@ import numpy as np
 from optax import Schedule
 from tqdm.auto import tqdm
 
-from ..utils import Module, static_field, private_field, update
+from ..utils import Module, static_field, update
 from ..utils.data import slice_data, DataLoader, LatentDataLoader, SlicedDataLoader
-from ..utils.typing import _
 from .kernels import Kernel
 from .nn import TransformerBlock, train_model
 
@@ -22,7 +21,7 @@ from .nn import TransformerBlock, train_model
 class SurrogateEvaluation(Module):
     """The universal, strongly-typed return payload for all surrogates."""
 
-    mean: jax.Array = _
+    mean: jax.Array
     variance: Optional[jax.Array] = None
     covariance: Optional[jax.Array] = None
     samples: Optional[jax.Array] = None
@@ -65,9 +64,30 @@ class _ResidualLoader:
         # Delegates .dataset, batch_size, sharding/device metadata, etc.
         return getattr(self._base_loader, name)
 
+# --- DataLoader Compatibility Helper ---
+
 _loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader | _ResidualLoader
 
-# --- DataLoader Compatibility Helper ---
+def _resolve_num_samples(loader: _loader) -> int:
+    """Return total sample count (never batch count) across nested FT loaders."""
+    cur = loader
+    visited: set[int] = set()
+    while cur is not None and id(cur) not in visited:
+        visited.add(id(cur))
+        if hasattr(cur, "total_rows"):
+            return int(cur.total_rows)
+        if hasattr(cur, "full_vars"):  # Reached an underlying FT Dataset
+            return len(cur)
+        for attr in ("dataset", "loader", "_loader", "base_loader", "dl"):
+            nxt = getattr(cur, attr, None)
+            if nxt is not None and id(nxt) not in visited:
+                cur = nxt
+                break
+        else:
+            break
+    return len(cur)
+
+
 def _get_full_XY(data: _loader | tuple) -> tuple[jax.Array, jax.Array]:
     r"""Collect feature and target arrays from paired training data.
 
@@ -201,6 +221,44 @@ class CompositeSurrogate(Surrogate):
 
         return update(self, "surrogates", new_surrogates)
 
+def _sum_optional(*leaves: Any) -> Any:
+    present = [v for v in leaves if v is not None]
+    if not present:
+        return None
+    # Start from present[0] rather than Python int `0` to avoid extra scalar promotion
+    return sum(present[1:], present[0])
+
+def _make_residual_data(
+    data: "_loader", fitted_stages: list["Surrogate"]
+) -> _loader:
+    """Return residual (X, R) tuple for array inputs or _ResidualLoader for loaders."""
+    if not fitted_stages:
+        return data
+    return _ResidualLoader(data, fitted_stages)
+
+def _compute_target_stats(data: _loader, output_dim: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Streaming Welford pass to compute (mean, std) of residual targets."""
+    mean = jnp.zeros(output_dim)
+    m2 = jnp.zeros(output_dim)
+    n_seen = 0.0
+
+    for _, y_b in tqdm(data, desc="Computing Residual Stats"):
+        y_arr = jnp.asarray(y_b)
+        if y_arr.ndim == 1:
+            y_arr = y_arr[:, None]
+        b_sz = float(y_arr.shape[0])
+        n_new = n_seen + b_sz
+        b_mean = jnp.mean(y_arr, axis=0)
+        b_m2 = jnp.sum((y_arr - b_mean) ** 2, axis=0)
+        delta = b_mean - mean
+        mean = mean + delta * (b_sz / n_new)
+        m2 = m2 + b_m2 + (delta**2) * (n_seen * b_sz / n_new)
+        n_seen = n_new
+
+    std = jnp.sqrt(m2 / jnp.maximum(n_seen, 1.0))
+    std = jnp.where(std > 1e-12, std, 1.0)
+    return tuple(np.asarray(mean).tolist()), tuple(np.asarray(std).tolist())
+
 class AdditiveSurrogate(Surrogate):
 
     surrogates: list[Surrogate]
@@ -222,43 +280,15 @@ class AdditiveSurrogate(Surrogate):
         self.input_dim = in_dim
         self.output_dim = out_dim
 
-    @staticmethod
-    def _make_residual_data(
-        data: "_loader", fitted_stages: list["Surrogate"]
-    ) -> _loader:
-        """Return residual (X, R) tuple for array inputs or _ResidualLoader for loaders."""
-        if not fitted_stages:
-            return data
-        return _ResidualLoader(data, fitted_stages)
 
-    @staticmethod
-    def _compute_target_stats(data: _loader, output_dim: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
-        """Streaming Welford pass to compute (mean, std) of residual targets."""
-        mean = jnp.zeros(output_dim)
-        m2 = jnp.zeros(output_dim)
-        n_seen = 0.0
-
-        for _, y_b in data:
-            y_arr = jnp.asarray(y_b)
-            if y_arr.ndim == 1:
-                y_arr = y_arr[:, None]
-            b_sz = float(y_arr.shape[0])
-            n_new = n_seen + b_sz
-            b_mean = jnp.mean(y_arr, axis=0)
-            b_m2 = jnp.sum((y_arr - b_mean) ** 2, axis=0)
-            delta = b_mean - mean
-            mean = mean + delta * (b_sz / n_new)
-            m2 = m2 + b_m2 + (delta**2) * (n_seen * b_sz / n_new)
-            n_seen = n_new
-
-        std = jnp.sqrt(m2 / jnp.maximum(n_seen, 1.0))
-        std = jnp.where(std > 1e-12, std, 1.0)
-        return tuple(np.asarray(mean).tolist()), tuple(np.asarray(std).tolist())
 
     def predict(self, x: jax.Array, compute_derivatives: bool = False) -> "SurrogateEvaluation":
         y_parts = [s.predict(x, compute_derivatives=compute_derivatives) for s in self.surrogates]
-        # Sums mean, variance, and derivatives leaf-wise (preserves None when compute_derivatives=False)
-        return jax.tree_util.tree_map(lambda *leaves: sum(leaves), *y_parts)
+        return jax.tree_util.tree_map(
+            _sum_optional,
+            *y_parts,
+            is_leaf=lambda v: v is None,
+        )
 
     def fit(
         self,
@@ -280,16 +310,35 @@ class AdditiveSurrogate(Surrogate):
             raise ValueError("Length of stage_kwargs must match number of surrogates.")
 
         fitted_surrogates: list[Surrogate] = []
+        base_test_data = kwargs.pop("test_data", None)
+
         for idx, s in enumerate(self.surrogates):
-            stage_data = self._make_residual_data(data, fitted_surrogates)
+            stage_data = _make_residual_data(data, fitted_surrogates)
+            stage_kw = dict(stage_kwargs[idx]) if stage_kwargs is not None else {}
 
-            # Rescale normalized surrogates (like SVGP) to the residual amplitude
+            # Transform either per-stage test_data or shared test_data into stage residuals
+            raw_val = stage_kw.pop("test_data", base_test_data)
+            stage_val = (
+                _make_residual_data(raw_val, fitted_surrogates)
+                if raw_val is not None
+                else None
+            )
+
             if idx > 0 and auto_scale_residuals and hasattr(s, "scale_mean") and hasattr(s, "scale_std"):
-                r_mean, r_std = self._compute_target_stats(stage_data, self.output_dim)
-                s = update(s, (("scale_mean", r_mean), ("scale_std", r_std)))
+                r_mean, r_std = _compute_target_stats(stage_data, self.output_dim)
+                mean_tuple = tuple(float(v) for v in np.asarray(r_mean).reshape(-1))
+                std_tuple = tuple(float(v) for v in np.asarray(r_std).reshape(-1))
+                s = update(
+                    s,
+                    (("scale_mean", mean_tuple), ("scale_std", std_tuple)),
+                    update_static=True,
+                )
 
-            merged_kw = {**kwargs, **(stage_kwargs[idx] if stage_kwargs is not None else {})}
-            fitted_surrogates.append(s.fit(stage_data, **merged_kw)) # type: ignore
+            merged_kw = {**kwargs, **stage_kw}
+            if stage_val is not None:
+                merged_kw["test_data"] = stage_val
+
+            fitted_surrogates.append(s.fit(stage_data, **merged_kw))  # type: ignore
 
         return update(self, "surrogates", fitted_surrogates)
     
@@ -506,6 +555,7 @@ class PolynomialChaos(Surrogate):
         self,
         data: "_loader",
         ridge: float = 1e-6,
+        **kwargs,
     ) -> "PolynomialChaos":
         
         P = self.n_basis
@@ -538,9 +588,9 @@ class PolynomialChaos(Surrogate):
 
 
 class InverseDistanceWeighting(Surrogate):
-    X_fit: jax.Array = _
-    Y_fit: jax.Array = _
-    power: float = _
+    X_fit: jax.Array
+    Y_fit: jax.Array
+    power: float
 
     def __init__(self, input_dim: int, output_dim: int, power: float = 2.0):
         self.X_fit = jnp.zeros((1, input_dim))
@@ -692,13 +742,13 @@ class SVGPR(Surrogate):
     jitter: float = static_field(1e-5)
     complexity_weight: float = static_field(1.0)
 
-    scale_mean: Optional[tuple] = static_field(())
-    scale_std: Optional[tuple] = static_field(())
+    scale_mean: Optional[tuple] = static_field((0.0,))
+    scale_std: Optional[tuple] = static_field((1.0,))
 
-    _inducing_points: jax.Array = private_field()
-    _variational_mean: jax.Array = private_field()
-    _variational_cov: jax.Array = private_field()
-    _noise_variance: jax.Array = private_field()
+    _inducing_points: jax.Array
+    _variational_mean: jax.Array
+    _variational_cov: jax.Array
+    _noise_variance: jax.Array
 
     def __init__(
             self,
@@ -750,7 +800,9 @@ class SVGPR(Surrogate):
         K_xz = jax.vmap(lambda z: self.kernel(x, z))(self._inducing_points)
 
         K_zz = jax.vmap(lambda z1: jax.vmap(lambda z2: self.kernel(z1, z2))(self._inducing_points))(self._inducing_points)
-        K_zz += self.jitter * jnp.eye(self._inducing_points.shape[0])
+        diag_scale = jax.lax.stop_gradient(jnp.mean(jnp.diag(K_zz)))
+        jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
+        K_zz =  K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
 
         L = jax.scipy.linalg.cholesky(K_zz, lower=True)
         v = jax.scipy.linalg.solve_triangular(L, K_xz, lower=True)
@@ -781,7 +833,7 @@ class SVGPR(Surrogate):
         **kwargs,
     ):
 
-        N = len(data.dataset) # type: ignore
+        N = _resolve_num_samples(data)
 
         def loss_fn(model, batch):
             sig_scl = jnp.asarray(model.scale_std)
@@ -814,7 +866,7 @@ class SVGPR(Surrogate):
             diff_phys = diff * sig_scl
 
             return data_fit + complexity_penalty, {
-                f"{model.name} NLPD": data_fit, 
+                f"{model.name} NLL": batch_data_fit / B, 
                 f"{model.name} MAE": jnp.mean(jnp.abs(diff_phys), axis=0),
                 f"{model.name} KL": kl_div
             }
@@ -826,10 +878,10 @@ class SVGPR(Surrogate):
 class MAPSGPR(Surrogate):
 
     name: str | None = "MAPSGPR"
-    kernel: Kernel = _
+    kernel: Kernel
 
-    input_dim: int = _
-    output_dim: int = _
+    input_dim: int
+    output_dim: int
     
     jitter: float = static_field(1e-5)
     complexity_weight: float = static_field(0.5)
@@ -837,9 +889,9 @@ class MAPSGPR(Surrogate):
     scale_mean: Optional[tuple] = static_field(())
     scale_std: Optional[tuple] = static_field(())
 
-    _inducing_points: jax.Array = _
-    _variational_mean: jax.Array = _
-    _noise_variance: jax.Array = _
+    _inducing_points: jax.Array
+    _variational_mean: jax.Array
+    _noise_variance: jax.Array
 
     def __init__(
             self,
@@ -884,7 +936,9 @@ class MAPSGPR(Surrogate):
         K_xz = jax.vmap(lambda z: self.kernel(x, z))(self._inducing_points)
 
         K_zz = jax.vmap(lambda z1: jax.vmap(lambda z2: self.kernel(z1, z2))(self._inducing_points))(self._inducing_points)
-        K_zz += self.jitter * jnp.eye(self._inducing_points.shape[0])
+        diag_scale = jax.lax.stop_gradient(jnp.mean(jnp.diag(K_zz)))
+        jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
+        K_zz =  K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
         
         L = jax.scipy.linalg.cholesky(K_zz, lower=True)
         v = jax.scipy.linalg.solve_triangular(L, K_xz, lower=True)
@@ -1003,7 +1057,7 @@ class MAPSGPR(Surrogate):
 
 
 class MLPSurrogate(Surrogate):
-    network: eqx.nn.MLP = _
+    network: eqx.nn.MLP
 
     def __init__(self, key, input_dim: int, output_dim: int, width: int = 256, depth: int = 4):
         self.network = eqx.nn.MLP(input_dim, output_dim, width, depth, activation=jax.nn.silu, key=key)
@@ -1080,11 +1134,11 @@ class MLPSurrogate(Surrogate):
 
 
 class TransformerSurrogate(Surrogate):
-    latent_dim: int = _
-    latent_embed: eqx.nn.Linear = _
-    context_embed: eqx.nn.Linear = _
-    blocks: List[TransformerBlock] = _
-    head: eqx.nn.Linear = _
+    latent_dim: int
+    latent_embed: eqx.nn.Linear
+    context_embed: eqx.nn.Linear
+    blocks: List[TransformerBlock]
+    head: eqx.nn.Linear
 
     def __init__(self, key, latent_dim: int, context_dim: int, output_dim: int, hidden_size: int = 128):
         k1, k2, k3, k4 = jax.random.split(key, 4)
@@ -1181,7 +1235,7 @@ class TransformerSurrogate(Surrogate):
 
 
 class DeepEnsembleSurrogate(Surrogate):
-    models: eqx.nn.MLP = _
+    models: eqx.nn.MLP
 
     def __init__(self, key, num_models: int, input_dim: int, output_dim: int):
         keys = jax.random.split(key, num_models)
@@ -1265,8 +1319,8 @@ class DeepEnsembleSurrogate(Surrogate):
 
 
 class MixtureOfExperts(Surrogate):
-    gating_network: eqx.nn.Linear = _
-    experts: eqx.nn.MLP = _
+    gating_network: eqx.nn.Linear
+    experts: eqx.nn.MLP
 
     def __init__(self, key, num_experts: int, input_dim: int, output_dim: int):
         k1, k2 = jax.random.split(key)
@@ -1349,9 +1403,9 @@ class MixtureOfExperts(Surrogate):
 
 
 class SpectralConv1d(Module):
-    weights_real: jax.Array = _
-    weights_imag: jax.Array = _
-    modes: int = _
+    weights_real: jax.Array
+    weights_imag: jax.Array
+    modes: int
 
     def __init__(self, key, in_channels, out_channels, modes):
         k1, k2 = jax.random.split(key)
@@ -1370,11 +1424,11 @@ class SpectralConv1d(Module):
 
 
 class FourierNeuralOperator(Surrogate):
-    lifting: eqx.nn.Linear = _
-    spectral_conv: SpectralConv1d = _
-    projection: eqx.nn.Linear = _
-    grid: int = _
-    width: int = _
+    lifting: eqx.nn.Linear
+    spectral_conv: SpectralConv1d
+    projection: eqx.nn.Linear
+    grid: int
+    width: int
 
     def __init__(
             self,

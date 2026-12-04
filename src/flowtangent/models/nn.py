@@ -2,6 +2,7 @@ from typing import Any, TypeAlias, Iterable
 from collections import defaultdict
 from pathlib import Path
 
+import warnings
 import equinox as eqx
 import jax
 import jax.numpy as jnp
@@ -10,11 +11,14 @@ import plotly.graph_objects as go
 import sys
 import os
 import tempfile
+import math
+import numpy as np
+import re
 
 from beartype.typing import Any, Callable, Literal
+from plotly.subplots import make_subplots
 
 from ..utils import Module
-from ..utils.typing import _
 from ..utils.data import DataLoader, LatentDataLoader, SlicedDataLoader
 
 _loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader
@@ -83,7 +87,7 @@ class TerminalLogger(TrainingLogger):
         if step % self.log_every_n_steps == 0:
             self._batch_bar.set_postfix(loss=f"{float(loss):.4g}", refresh=False)
 
-    def on_epoch_end(self, epoch: int, metrics: dict[str, float]) -> None:
+    def on_epoch_end(self, epoch: int, metrics: dict[str, float], **kwargs) -> None:
         if self._epoch_bar is None:
             return
         postfix = {"train": f"{metrics['train_loss']:.4g}"}
@@ -92,7 +96,7 @@ class TerminalLogger(TrainingLogger):
         self._epoch_bar.set_postfix(postfix, refresh=False)
         self._epoch_bar.update(1)
 
-    def on_train_end(self, history: dict[str, list[float]]) -> None:
+    def on_train_end(self, history: dict[str, list[float]], **kwargs) -> None:
         if self._epoch_bar is not None:
             self._epoch_bar.close()
         if self.save_plot_path and history.get("train_loss"):
@@ -126,31 +130,53 @@ class NotebookLogger(TerminalLogger):
             self._widget = None
             self._display_handle = display(_build_convergence_figure({}), display_id=True)
 
-    def on_epoch_end(self, epoch: int, metrics: dict[str, float]) -> None:
-        super().on_epoch_end(epoch, metrics)
+    def _refresh_plot(self) -> None:
+        if not self._history:
+            return
+        try:
+            new_fig = _build_convergence_figure(self._history)
+            if self._widget is not None:
+                with self._widget.batch_update():
+                    if len(self._widget.data) != len(new_fig.data):
+                        self._widget.data = []
+                        self._widget.layout = new_fig.layout
+                        self._widget.add_traces(new_fig.data)
+                    else:
+                        for dst_trace, src_trace in zip(self._widget.data, new_fig.data):
+                            dst_trace.x = src_trace.x
+                            dst_trace.y = src_trace.y
+                        self._widget.layout = new_fig.layout
+            elif self._display_handle is not None:
+                self._display_handle.update(new_fig)
+        except Exception:
+            pass
+
+    def on_epoch_end(
+        self,
+        epoch: int,
+        metrics: dict[str, float],
+        *,
+        model: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        super().on_epoch_end(epoch, metrics, model=model, **kwargs)
         for k, v in metrics.items():
             if k != "epoch":
                 self._history[k].append(v)
 
-        if (epoch + 1) % self.plot_every != 0:
-            return
+        if (epoch + 1) % self.plot_every == 0:
+            self._refresh_plot()
 
-        epochs_x = tuple(range(1, len(self._history["train_loss"]) + 1))
-        train_y = tuple(self._history["train_loss"])
-        val_y = tuple(self._history.get("val_loss", ()))
-        all_vals = train_y + val_y
-        y_scale = "log" if (all_vals and min(all_vals) > 0.0) else "linear"
-
-        if self._widget is not None:
-            with self._widget.batch_update():
-                self._widget.data[0].x = epochs_x
-                self._widget.data[0].y = train_y
-                if val_y:
-                    self._widget.data[1].x = epochs_x
-                    self._widget.data[1].y = val_y
-                self._widget.layout.yaxis.type = y_scale
-        elif self._display_handle is not None:
-            self._display_handle.update(_build_convergence_figure(self._history))
+    def on_train_end(
+        self,
+        history: dict[str, list[float]],
+        *,
+        model: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        super().on_train_end(history, model=model, **kwargs)
+        # Ensure the final epoch is rendered if plot_every > 1 or stop_fn triggered early
+        self._refresh_plot()
 
 def _in_ray_tune_session() -> bool:
     """Return True only when executing inside an active Ray Tune trial worker."""
@@ -241,25 +267,174 @@ def load_tune_checkpoint(
     with checkpoint.as_directory() as ckpt_dir:
         return eqx.tree_deserialise_leaves(Path(ckpt_dir) / checkpoint_filename, skeleton_model)
 
+_LOG_CANDIDATE_METRICS = {"loss", "mse", "rmse", "mae", "kl"}
+_UPPER_ACRONYMS = {
+    "loss": "Loss",
+    "mse": "MSE",
+    "rmse": "RMSE",
+    "mae": "MAE",
+    "r2": "R²",
+    "kl": "KL",
+    "nll": "NLL",
+    "elbo": "ELBO",
+    "lr": "Learning Rate",
+}
 
-def _build_convergence_figure(history: dict[str, list[float]]) -> go.Figure:
-    train_y = history.get("train_loss", [])
-    val_y = history.get("val_loss", [])
-    epochs_x = list(range(1, len(train_y) + 1))
-    all_vals = train_y + val_y
-    y_scale = "log" if (all_vals and min(all_vals) > 0.0) else "linear"
 
-    fig = go.Figure()
-    fig.add_scatter(x=epochs_x, y=train_y, mode="lines", name="Train Loss", line=dict(color="#0072B2", width=2))
-    fig.add_scatter(x=epochs_x, y=val_y, mode="lines", name="Val Loss", line=dict(color="#D55E00", width=2, dash="dash"))
+def _to_float_list(values: list[Any]) -> list[float]:
+    """Convert scalar, (1,), or (D,) JAX/NumPy history entries into plain Python floats."""
+    if not values:
+        return []
+    arr = np.asarray(values, dtype=float)
+    if arr.ndim == 1:
+        return arr.tolist()
+    if arr.ndim == 2 and arr.shape[1] == 1:
+        return arr[:, 0].tolist()
+    return np.mean(arr.reshape(arr.shape[0], -1), axis=1).tolist()
+
+
+def _split_model_prefix(base_key: str) -> tuple[str | None, str]:
+    """Split `'Main Wing MAE'` -> `('Main Wing', 'MAE')`, or `'loss'` -> `(None, 'loss')`."""
+    stripped = base_key.strip()
+    if " " in stripped:
+        prefix, metric = stripped.rsplit(None, 1)
+        return prefix, metric
+    return None, stripped
+
+
+def _format_label(text: str) -> str:
+    """Format metric labels while preserving uppercase model/aerodynamic names like 'CL' or 'CDi'."""
+    tokens = re.split(r"[\s_]+", text.strip())
+    formatted = []
+    for tok in tokens:
+        if not tok:
+            continue
+        low = tok.lower()
+        if low in _UPPER_ACRONYMS and (tok.islower() or low == "r2"):
+            formatted.append(_UPPER_ACRONYMS[low])
+        elif any(c.isupper() for c in tok):
+            formatted.append(tok)
+        else:
+            formatted.append(tok.capitalize())
+    return " ".join(formatted)
+
+
+def _group_history_metrics(
+    history: dict[str, list[Any]],
+) -> tuple[str | None, list[tuple[str, str, list[float], list[float]]]]:
+    """Return `(shared_model_name, [(display_title, metric_type, train_vals, val_vals), ...])`."""
+    groups: dict[str, dict[str, list[float]]] = {}
+
+    for key, raw_values in history.items():
+        if not raw_values or key in {"epoch", "step"}:
+            continue
+        values = _to_float_list(raw_values)
+        if key.startswith("train_"):
+            base, split = key[6:], "train"
+        elif key.startswith("val_"):
+            base, split = key[4:], "val"
+        else:
+            base, split = key, "single"
+        groups.setdefault(base, {})[split] = values
+
+    ordered_bases = (["loss"] if "loss" in groups else []) + [
+        k for k in groups if k != "loss"
+    ]
+
+    parsed = [(base, *_split_model_prefix(base)) for base in ordered_bases]
+    prefixes = {prefix for _, prefix, _ in parsed if prefix is not None}
+    shared_prefix = next(iter(prefixes)) if len(prefixes) == 1 else None
+
+    result: list[tuple[str, str, list[float], list[float]]] = []
+    for base, prefix, metric_token in parsed:
+        entry = groups[base]
+        train_vals = entry.get("train", entry.get("single", []))
+        val_vals = entry.get("val", [])
+        # Strip model prefix from subplot title only when unambiguous across the whole figure
+        raw_title = metric_token if (shared_prefix and prefix == shared_prefix) else base
+        result.append((_format_label(raw_title), metric_token, train_vals, val_vals))
+
+    return shared_prefix, result
+
+
+def _choose_y_scale(metric_token: str, values: list[float]) -> str:
+    arr = np.asarray(values, dtype=float)
+    finite = arr[np.isfinite(arr)]
+    if finite.size == 0 or np.min(finite) <= 0.0:
+        return "linear"
+    if metric_token.lower() in _LOG_CANDIDATE_METRICS:
+        return "log"
+    return "log" if (np.max(finite) / np.min(finite) >= 10.0) else "linear"
+
+
+def _build_convergence_figure(history: dict[str, list[Any]]) -> go.Figure:
+    shared_prefix, metric_groups = _group_history_metrics(history)
+    if not metric_groups:
+        metric_groups = [("Loss", "loss", [], [])]
+
+    n_metrics = len(metric_groups)
+    n_cols = 1 if n_metrics == 1 else 2
+    n_rows = math.ceil(n_metrics / n_cols)
+
+    fig = make_subplots(
+        rows=n_rows,
+        cols=n_cols,
+        subplot_titles=[title for title, _, _, _ in metric_groups],
+        horizontal_spacing=0.10,
+        vertical_spacing=max(0.08, 0.22 / max(n_rows, 1)),
+    )
+
+    shown_train_legend = False
+    shown_val_legend = False
+
+    for idx, (_, metric_token, train_y, val_y) in enumerate(metric_groups):
+        row = (idx // n_cols) + 1
+        col = (idx % n_cols) + 1
+
+        if train_y:
+            fig.add_scatter(
+                x=list(range(1, len(train_y) + 1)),
+                y=train_y,
+                mode="lines",
+                name="Train",
+                legendgroup="train",
+                showlegend=not shown_train_legend,
+                line=dict(color="#0072B2", width=2),
+                row=row,
+                col=col,
+            )
+            shown_train_legend = True
+
+        if val_y:
+            fig.add_scatter(
+                x=list(range(1, len(val_y) + 1)),
+                y=val_y,
+                mode="lines",
+                name="Validation",
+                legendgroup="val",
+                showlegend=not shown_val_legend,
+                line=dict(color="#D55E00", width=2, dash="dash"),
+                row=row,
+                col=col,
+            )
+            shown_val_legend = True
+
+        y_scale = _choose_y_scale(metric_token, train_y + val_y)
+        fig.update_yaxes(type=y_scale, row=row, col=col)
+        if row == n_rows or (idx + n_cols) >= n_metrics:
+            fig.update_xaxes(title_text="Epoch", row=row, col=col)
+
+    main_title = (
+        f"Training Convergence — {shared_prefix}"
+        if shared_prefix
+        else "Training Convergence"
+    )
     fig.update_layout(
-        title="Training Convergence",
-        xaxis_title="Epoch",
-        yaxis_title="Loss",
-        yaxis_type=y_scale,
+        title=main_title,
         template="plotly_white",
-        height=340,
-        margin=dict(l=55, r=30, t=45, b=45),
+        height=320 if n_rows == 1 else 260 * n_rows + 60,
+        legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="right", x=1.0),
+        margin=dict(l=55, r=25, t=65, b=45),
     )
     return fig
 
@@ -375,8 +550,11 @@ def train_model(
 
             logger.on_epoch_end(epoch, epoch_metrics, model=model)
 
-            if stop_fn is not None and stop_fn(epoch_metrics, model):
-                break
+            try:
+                if stop_fn is not None and stop_fn(epoch_metrics, model):
+                    break
+            except Exception as e:
+                warnings.warn(f"Failed to evaluate stop function. Current metrics: {epoch_metrics}. Error Msg.: {e}")
     finally:
         logger.on_train_end(history, model=model)
 
@@ -385,10 +563,10 @@ def train_model(
 class TransformerBlock(Module):
     """A standard pre-norm transformer block."""
 
-    mha: eqx.nn.MultiheadAttention = _
-    mlp: eqx.nn.MLP = _
-    ln1: eqx.nn.LayerNorm = _
-    ln2: eqx.nn.LayerNorm = _
+    mha: eqx.nn.MultiheadAttention
+    mlp: eqx.nn.MLP
+    ln1: eqx.nn.LayerNorm
+    ln2: eqx.nn.LayerNorm
 
     def __init__(self, hidden_size: int, num_heads: int, key):
         k1, k2 = jax.random.split(key)

@@ -5,7 +5,6 @@ import jax
 import jax.numpy as jnp
 
 from ..utils import Module
-from ..utils.typing import _
 
 
 class Kernel(Module):
@@ -36,8 +35,8 @@ class Kernel(Module):
 
 
 class SumKernel(Kernel):
-    k1: Kernel = _
-    k2: Kernel = _
+    k1: Kernel
+    k2: Kernel
 
     def __init__(self, k1: Kernel, k2: Kernel):
         self.k1 = k1
@@ -52,8 +51,8 @@ class SumKernel(Kernel):
 
 
 class ProductKernel(Kernel):
-    k1: Kernel = _
-    k2: Kernel = _
+    k1: Kernel
+    k2: Kernel
 
     def __init__(self, k1: Kernel, k2: Kernel):
         self.k1 = k1
@@ -68,8 +67,8 @@ class ProductKernel(Kernel):
 
 
 class ExponentiationKernel(Kernel):
-    kernel: Kernel = _
-    exponent: float = _
+    kernel: Kernel
+    exponent: float
 
     def __init__(self, kernel: Kernel, exponent: float):
         self.kernel = kernel
@@ -89,7 +88,7 @@ class ExponentiationKernel(Kernel):
 class ConstantKernel(Kernel):
     """Returns a constant value. Often used with ProductKernel to scale another kernel."""
 
-    constant_value: jax.Array = _
+    constant_value: jax.Array
 
     def __init__(self, constant_value: float = 1.0):
         self.constant_value = jnp.array([jnp.log(constant_value)])
@@ -108,7 +107,7 @@ class WhiteKernel(Kernel):
     In practice, usually added directly to the diagonal of the covariance matrix.
     """
 
-    noise_level: jax.Array = _
+    noise_level: jax.Array
 
     def __init__(self, noise_level: float = 1e-5):
         self.noise_level = jnp.array([jnp.log(noise_level)])
@@ -126,7 +125,7 @@ class WhiteKernel(Kernel):
 class DotProductKernel(Kernel):
     """Dot-product (linear) kernel: k(x, y) = sigma_0^2 + x * y"""
 
-    sigma_0: jax.Array = _
+    sigma_0: jax.Array
 
     def __init__(self, sigma_0: float = 1.0):
         self.sigma_0 = jnp.array([jnp.log(sigma_0)])
@@ -145,8 +144,8 @@ class PairwiseKernel(Kernel):
     Note: Some metrics may not yield positive-semidefinite matrices.
     """
 
-    metric: str = _
-    gamma: jax.Array = _
+    metric: str
+    gamma: jax.Array
 
     def __init__(self, metric: str = "linear", gamma: float = 1.0):
         self.metric = metric.lower()
@@ -174,8 +173,8 @@ class PairwiseKernel(Kernel):
 
 
 class RBFKernel(Kernel):
-    lengthscales: jax.Array = _
-    variance: jax.Array = _
+    lengthscales: jax.Array
+    variance: jax.Array
 
     def __init__(self, input_dim: int):
         self.lengthscales = jnp.zeros(input_dim)
@@ -192,8 +191,8 @@ class RBFKernel(Kernel):
 
 
 class Matern52Kernel(Kernel):
-    lengthscales: jax.Array = _
-    variance: jax.Array = _
+    lengthscales: jax.Array
+    variance: jax.Array
 
     def __init__(self, input_dim: int):
         self.lengthscales = jnp.zeros(input_dim)
@@ -215,8 +214,8 @@ class RationalQuadraticKernel(Kernel):
     Excellent for data featuring variations across multiple scales.
     """
 
-    lengthscale: jax.Array = _
-    alpha: jax.Array = _
+    lengthscale: jax.Array
+    alpha: jax.Array
 
     def __init__(self, lengthscale: float = 1.0, alpha: float = 1.0):
         self.lengthscale = jnp.array([jnp.log(lengthscale)])
@@ -239,8 +238,8 @@ class ExpSineSquaredKernel(Kernel):
     Models functions that repeat themselves exactly.
     """
 
-    lengthscale: jax.Array = _
-    periodicity: jax.Array = _
+    lengthscale: jax.Array
+    periodicity: jax.Array
 
     def __init__(self, lengthscale: float = 1.0, periodicity: float = 1.0):
         self.lengthscale = jnp.array([jnp.log(lengthscale)])

@@ -20,7 +20,7 @@ from flowtangent.data.planets import Earth, Planet
 
 # FlowTangent imports
 from ..utils import Module, field, static_field
-from ..utils.typing import  ScalarFloat, _
+from ..utils.typing import  ScalarFloat
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Atmospheres
@@ -30,10 +30,10 @@ from ..utils.typing import  ScalarFloat, _
 
 
 class AtmosphericBreakpoints(Module):
-    altitude: ScalarFloat = _
-    temperature: ScalarFloat = _
-    pressure: ScalarFloat = _
-    density: ScalarFloat = _
+    altitude: ScalarFloat
+    temperature: ScalarFloat
+    pressure: ScalarFloat
+    density: ScalarFloat
 
 
 class Atmosphere(Module):

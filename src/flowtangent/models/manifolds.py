@@ -10,7 +10,6 @@ from jaxtyping import Array, Float
 
 from ..utils import Module, static_field
 from ..utils.data import LoaderType, slice_data
-from ..utils.typing import _
 from .kernels import Kernel
 from .nn import TransformerBlock, train_model
 from .surrogates import Surrogate
@@ -63,8 +62,8 @@ def _unpack_batch(batch: Union[Float[Array, "B D"], tuple]) -> Float[Array, "B D
 
 # --- Base Class ---
 class Manifold(Module):
-    input_dim: int = static_field(_)
-    latent_dim: int = static_field(_)
+    input_dim: int = static_field(1)
+    latent_dim: int = static_field(1)
 
     @abc.abstractmethod
     def encode(self, x: Float[Array, " D"]) -> Float[Array, " L"]:
@@ -92,7 +91,7 @@ class Manifold(Module):
 class CompositeManifold(Manifold):
     """Adjoins multiple manifolds side-by-side."""
 
-    manifolds: List[Manifold] = _
+    manifolds: List[Manifold]
     _input_splits: tuple[int, ...] = static_field(())
     _latent_splits: tuple[int, ...] = static_field(())
 
@@ -233,11 +232,11 @@ class ScalingManifold(Manifold):
         "normalize"
     )
 
-    scale_factors: jax.Array = _
-    bounds_min: jax.Array = _
-    bounds_max: jax.Array = _
-    mean: jax.Array = _
-    std: jax.Array = _
+    scale_factors: jax.Array
+    bounds_min: jax.Array
+    bounds_max: jax.Array
+    mean: jax.Array
+    std: jax.Array
 
     def __init__(
         self,
@@ -380,10 +379,10 @@ class LinearPCA(Manifold):
 
     whiten: bool = static_field(True)
 
-    W_enc: jax.Array = _
-    b_enc: jax.Array = _
-    W_dec: jax.Array = _
-    b_dec: jax.Array = _
+    W_enc: jax.Array
+    b_enc: jax.Array
+    W_dec: jax.Array
+    b_dec: jax.Array
 
     def __init__(self, physical_dim: int, latent_dim: int, whiten: bool = True):
         self.input_dim = physical_dim
@@ -442,11 +441,11 @@ class LinearPCA(Manifold):
 class KernelPCA(Manifold):
     """Non-Linear PCA utilizing the generalized Kernel class."""
 
-    X_fit: jax.Array = _
-    eigenvectors: jax.Array = _
-    eigenvalues: jax.Array = _
-    kernel: Kernel = _
-    pre_image_decoder: eqx.nn.MLP = _
+    X_fit: jax.Array
+    eigenvectors: jax.Array
+    eigenvalues: jax.Array
+    kernel: Kernel
+    pre_image_decoder: eqx.nn.MLP
 
     def __init__(self, key, input_dim: int, latent_dim: int, kernel: Kernel):
         self.input_dim = input_dim
@@ -491,7 +490,7 @@ class KernelPCA(Manifold):
             return jnp.mean((X_target - X_pred) ** 2)
 
         Z_full = jax.vmap(model.encode)(X_full)
-        new_decoder = train_model(model.pre_image_decoder, (Z_full, X_full), decoder_loss, learning_rate, epochs)
+        new_decoder = train_model(model.pre_image_decoder, (Z_full, X_full), decoder_loss, learning_rate=learning_rate, epochs=epochs)
 
         return eqx.tree_at(lambda m: m.pre_image_decoder, model, new_decoder)
 
@@ -504,8 +503,8 @@ class KernelPCA(Manifold):
 class VariationalAutoencoder(Manifold):
     """Standard VAE. Enforces a Gaussian prior on the latent space for MCMC."""
 
-    encoder: eqx.nn.MLP = _
-    decoder: eqx.nn.MLP = _
+    encoder: eqx.nn.MLP
+    decoder: eqx.nn.MLP
 
     def __init__(
         self, key, physical_dim: int, latent_dim: int, width: int = 128, depth: int = 3, activation=jax.nn.gelu
@@ -552,17 +551,17 @@ class VariationalAutoencoder(Manifold):
 
             return recon_loss + kl_loss
 
-        return train_model(self, X, vae_loss, learning_rate, epochs)
+        return train_model(self, X, vae_loss, learning_rate=learning_rate, epochs=epochs)
 
 
 class TransformerAutoencoder(Manifold):
-    embedding: eqx.nn.Linear = _
-    positional_encoding: jax.Array = _
-    blocks: list = _
-    latent_proj: eqx.nn.Linear = _
-    decoder_proj: eqx.nn.Linear = _
-    seq_len: int = _
-    feature_dim: int = _
+    embedding: eqx.nn.Linear
+    positional_encoding: jax.Array
+    blocks: list
+    latent_proj: eqx.nn.Linear
+    decoder_proj: eqx.nn.Linear
+    seq_len: int
+    feature_dim: int
 
     def __init__(self, key, seq_len: int, feature_dim: int, latent_dim: int, num_heads: int = 4, hidden_size: int = 64):
         k1, k2, k3, k4 = jax.random.split(key, 4)
@@ -602,19 +601,19 @@ class TransformerAutoencoder(Manifold):
             X_recon = jax.vmap(model.decode)(Z)
             return jnp.mean((X_batch - X_recon) ** 2)
 
-        return train_model(self, X, ae_loss, learning_rate, epochs)
+        return train_model(self, X, ae_loss, learning_rate=learning_rate, epochs=epochs)
 
 
 class StateSpaceAutoencoder(Manifold):
     """Continuous-time sequence modeling (Mamba/S4 style)."""
 
-    A: jax.Array = _
-    B: jax.Array = _
-    C: jax.Array = _
-    D: jax.Array = _
-    decoder_proj: eqx.nn.Linear = _
-    seq_len: int = _
-    feature_dim: int = _
+    A: jax.Array
+    B: jax.Array
+    C: jax.Array
+    D: jax.Array
+    decoder_proj: eqx.nn.Linear
+    seq_len: int
+    feature_dim: int
 
     def __init__(self, key, seq_len: int, feature_dim: int, latent_dim: int, state_dim: int = 64):
         k1, k2, k3, k4, k5 = jax.random.split(key, 5)
@@ -654,12 +653,12 @@ class StateSpaceAutoencoder(Manifold):
             X_recon = jax.vmap(model.decode)(Z)
             return jnp.mean((X_batch - X_recon) ** 2)
 
-        return train_model(self, X, ae_loss, learning_rate, epochs)
+        return train_model(self, X, ae_loss, learning_rate=learning_rate, epochs=epochs)
 
 
 class AffineCoupling(Module):
-    mask: jax.Array = _
-    scale_translate_net: eqx.nn.MLP = _
+    mask: jax.Array
+    scale_translate_net: eqx.nn.MLP
 
     def __init__(self, key, dim: int, mask: jax.Array):
         self.mask = mask
@@ -685,7 +684,7 @@ class AffineCoupling(Module):
 class NormalizingFlow(Manifold):
     """Perfectly invertible probability mapping using RealNVP."""
 
-    layers: List[AffineCoupling] = _
+    layers: List[AffineCoupling]
 
     def __init__(self, key, dim: int, num_layers: int = 4):
         keys = jax.random.split(key, num_layers)
@@ -717,16 +716,16 @@ class NormalizingFlow(Manifold):
             X_recon = jax.vmap(model.decode)(Z)
             return jnp.mean((X_batch - X_recon) ** 2)
 
-        return train_model(self, X, ae_loss, learning_rate, epochs)
+        return train_model(self, X, ae_loss, learning_rate=learning_rate, epochs=epochs)
 
 
 class PointCloudManifold(Manifold):
     """Handles unordered 3D point clouds via permutation-invariant max pooling."""
 
-    shared_mlp1: eqx.nn.MLP = _
-    shared_mlp2: eqx.nn.MLP = _
-    decoder: eqx.nn.MLP = _
-    num_points: int = _
+    shared_mlp1: eqx.nn.MLP
+    shared_mlp2: eqx.nn.MLP
+    decoder: eqx.nn.MLP
+    num_points: int
 
     def __init__(self, key, num_points: int, latent_dim: int):
         k1, k2, k3 = jax.random.split(key, 3)
@@ -759,7 +758,7 @@ class PointCloudManifold(Manifold):
             X_recon = jax.vmap(model.decode)(Z)
             return jnp.mean((X_batch - X_recon) ** 2)
 
-        return train_model(self, X, ae_loss, learning_rate, epochs)
+        return train_model(self, X, ae_loss, learning_rate=learning_rate, epochs=epochs)
 
 
 __all__ = [

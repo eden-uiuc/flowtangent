@@ -17,7 +17,7 @@ from flowtangent.data.gases import Air, Gas
 
 # FlowTangent imports
 from ...utils import field, static_field
-from ...utils.typing import TimeScalar, TimeVector3, _
+from ...utils.typing import TimeScalar, TimeVector3
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Energy Interfaces
@@ -27,88 +27,88 @@ from ...utils.typing import TimeScalar, TimeVector3, _
 class MechanicalOutputs(StateData):
     name: str | None = field("Mechanical Outputs", static=True)
 
-    work: TimeScalar = _
-    power: TimeScalar = _
+    work: TimeScalar
+    power: TimeScalar
 
 
 class ElectricalOutputs(StateData):
     name: str | None = field("Electrical Outputs", static=True)
 
-    power: TimeScalar = _
-    voltage: TimeScalar = _
-    current: TimeScalar = _
+    power: TimeScalar
+    voltage: TimeScalar
+    current: TimeScalar
 
 
 class FuelOutputs(StateData):
     name: str | None = field("Fuel Outputs", static=True)
 
-    TSFC: TimeScalar = _
-    flow_rate: TimeScalar = _
+    TSFC: TimeScalar
+    flow_rate: TimeScalar
 
 
 class FlowOutputs(StateData):
     name: str | None = field("Flow Outputs", static=True)
     fluid: Gas = field(Air)
 
-    speed: TimeScalar = _
-    speed_of_sound: TimeScalar = _
-    mach_number: TimeScalar = _
-    reynolds_number: TimeScalar = _
+    speed: TimeScalar
+    speed_of_sound: TimeScalar
+    mach_number: TimeScalar
+    reynolds_number: TimeScalar
 
-    pressure: TimeScalar = _
-    temperature: TimeScalar = _
-    enthalpy: TimeScalar = _
+    pressure: TimeScalar
+    temperature: TimeScalar
+    enthalpy: TimeScalar
 
-    stagnation_pressure: TimeScalar = _
-    stagnation_temperature: TimeScalar = _
-    stagnation_enthalpy: TimeScalar = _
+    stagnation_pressure: TimeScalar
+    stagnation_temperature: TimeScalar
+    stagnation_enthalpy: TimeScalar
 
-    area: TimeScalar = _
-    density: TimeScalar = _
-    mass_flow_rate: TimeScalar = _
-    fuel_air_ratio: TimeScalar = _
+    area: TimeScalar
+    density: TimeScalar
+    mass_flow_rate: TimeScalar
+    fuel_air_ratio: TimeScalar
 
-    dynamic_viscosity: TimeScalar = _
-    dynamic_pressure: TimeScalar = _
+    dynamic_viscosity: TimeScalar
+    dynamic_pressure: TimeScalar
 
-    gamma: TimeScalar = _
-    Cp: TimeScalar = _
-    R: TimeScalar = _
+    gamma: TimeScalar
+    Cp: TimeScalar
+    R: TimeScalar
 
 
 class ResidualOutputs(StateData):
     name: str | None = field("Residual Outputs", static=True)
 
-    mass: TimeScalar = _
-    mass_flow_rate: TimeScalar = _
+    mass: TimeScalar
+    mass_flow_rate: TimeScalar
 
-    work: TimeScalar = _
-    power: TimeScalar = _
+    work: TimeScalar
+    power: TimeScalar
 
-    thrust: TimeScalar = _
-    area: TimeScalar = _
+    thrust: TimeScalar
+    area: TimeScalar
 
     # Single Spool Turbojet Residuals
-    compressor_Wc: TimeScalar = _
-    turbine_Wp: TimeScalar = _
+    compressor_Wc: TimeScalar
+    turbine_Wp: TimeScalar
 
     # Dual Spool Turbofan Residuals
-    fan_Wc: TimeScalar = _
-    lpc_Wc: TimeScalar = _
-    hpc_Wc: TimeScalar = _
+    fan_Wc: TimeScalar
+    lpc_Wc: TimeScalar
+    hpc_Wc: TimeScalar
 
-    lpt_Wp: TimeScalar = _
-    hpt_Wp: TimeScalar = _
+    lpt_Wp: TimeScalar
+    hpt_Wp: TimeScalar
 
 
 class ForceOutputs(StateData):
     name: str | None = field("Force Outputs", static=True)
 
-    thrust: TimeScalar = _
-    nondimensional_thrust: TimeScalar = _
-    specific_impulse: TimeScalar = _
+    thrust: TimeScalar
+    nondimensional_thrust: TimeScalar
+    specific_impulse: TimeScalar
 
-    torque: TimeScalar = _
+    torque: TimeScalar
 
 
 class NodeState(StateData):
@@ -121,7 +121,7 @@ class NodeState(StateData):
     force: ForceOutputs = field(ForceOutputs)
     residual: ResidualOutputs = field(ResidualOutputs)
 
-    mass: TimeScalar = _
+    mass: TimeScalar
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -137,9 +137,9 @@ class BatteryCellConditions(NodeState):
     resistance_growth_factor: float = field(0.0, static=True)
     capacity_fade_factor: float = field(0.0, static=True)
 
-    temperature: TimeScalar = _
-    charge_throughput: TimeScalar = _
-    state_of_charge: TimeScalar = _
+    temperature: TimeScalar
+    charge_throughput: TimeScalar
+    state_of_charge: TimeScalar
 
 
 class BatteryPackConditions(NodeState):
@@ -150,7 +150,7 @@ class BatteryPackConditions(NodeState):
 
     cell: BatteryCellConditions = field(BatteryCellConditions)
 
-    temperature: TimeScalar = _
+    temperature: TimeScalar
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -162,54 +162,54 @@ class NetworkState(NodeState):
 
     nodes: dict = field(dict)
 
-    total_energy: TimeScalar = _
-    total_efficiency: TimeScalar = _
+    total_energy: TimeScalar
+    total_efficiency: TimeScalar
 
-    throttle: TimeScalar = _
-    total_power: TimeScalar = _
+    throttle: TimeScalar
+    total_power: TimeScalar
 
-    total_force_vector: TimeVector3 = _
-    total_moment_vector: TimeVector3 = _
+    total_force_vector: TimeVector3
+    total_moment_vector: TimeVector3
 
 
 class TurbojetState(NetworkState):
     name: str | None = field("Turbojet Network", static=True)
 
     # Variable hooks
-    fuel_air_ratio: TimeScalar = _
-    mass_flow_rate: TimeScalar = _
-    rotation_speed: TimeScalar = _
-    compressor_Rline: TimeScalar = _
-    turbine_PR: TimeScalar = _
+    fuel_air_ratio: TimeScalar
+    mass_flow_rate: TimeScalar
+    rotation_speed: TimeScalar
+    compressor_Rline: TimeScalar
+    turbine_PR: TimeScalar
 
-    target_thrust: TimeScalar = _
-    target_temperature: TimeScalar = _
+    target_thrust: TimeScalar
+    target_temperature: TimeScalar
 
 
 class TurbofanState(NetworkState):
     name: str | None = field("Turbofan Network", static=True)
 
     # Variable hooks
-    fuel_air_ratio: TimeScalar = _
-    mass_flow_rate: TimeScalar = _
+    fuel_air_ratio: TimeScalar
+    mass_flow_rate: TimeScalar
 
-    LP_speed: TimeScalar = _
-    HP_speed: TimeScalar = _
+    LP_speed: TimeScalar
+    HP_speed: TimeScalar
 
-    fan_Rline: TimeScalar = _
-    lpc_Rline: TimeScalar = _
-    hpc_Rline: TimeScalar = _
+    fan_Rline: TimeScalar
+    lpc_Rline: TimeScalar
+    hpc_Rline: TimeScalar
 
-    lpt_PR: TimeScalar = _
-    hpt_PR: TimeScalar = _
+    lpt_PR: TimeScalar
+    hpt_PR: TimeScalar
 
-    bypass_ratio: TimeScalar = _
-    target_thrust: TimeScalar = _
-    target_temperature: TimeScalar = _
+    bypass_ratio: TimeScalar
+    target_thrust: TimeScalar
+    target_temperature: TimeScalar
 
 class RotorState(NetworkState):
     name: str | None = static_field("Rotor Network")
 
     # Variable Hooks
-    omega: TimeScalar = _
-    phi: jax.Array = _
+    omega: TimeScalar
+    phi: jax.Array

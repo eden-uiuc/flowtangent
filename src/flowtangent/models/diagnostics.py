@@ -411,7 +411,7 @@ def evaluate_sliced_errors(
         raw_idx = jnp.searchsorted(edges, f, side="right") - 1
         bin_idx = jnp.where(in_range, jnp.clip(raw_idx, 0, k_intervals - 1), 0)
 
-        counts = jnp.bincount(bin_idx, weights=in_range, length=k_intervals)  # (K,)
+        counts = jnp.bincount(bin_idx, weights=in_range_w, length=k_intervals)  # (K,)
         safe_counts = jnp.where(counts > 0, counts, 1.0)
 
         def _bin_mean(vals_on: jax.Array) -> jax.Array:

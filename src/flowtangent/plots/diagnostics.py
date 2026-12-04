@@ -312,19 +312,22 @@ def error_heatmaps(
     metric: ErrorMetric = "nrmse",
     zmax: float | None = None,
     max_cols: int = 3,
+    show_counts: bool = False,
+    log_counts: bool = False,
     theme: Optional[go.layout.Template | str] = None,
     colorscale: Optional[str] = "Viridis",
 ) -> go.Figure:
-    """Render binned surrogate error heatmaps across all slice variables."""
+    """Render binned surrogate errors as compact heatmaps or error-colored count histograms."""
     param_names = list(report.slices.keys())
     if not param_names:
         raise ValueError("SlicingReport contains no feature slices.")
 
     n_params = len(param_names)
+    n_targets = len(report.target_names)
     n_cols = min(max_cols, n_params)
     n_rows = math.ceil(n_params / n_cols)
 
-    # Compute a shared robust color ceiling (98th percentile across non-NaN bins) if not given
+    # Shared robust color ceiling (98th percentile across non-NaN bins)
     if zmax is None:
         all_vals = np.concatenate([s.metrics[metric].ravel() for s in report.slices.values()])
         finite_vals = all_vals[np.isfinite(all_vals)]
@@ -332,64 +335,134 @@ def error_heatmaps(
 
     cbar_title, tick_fmt = _METRIC_LABELS[metric]
 
+    # Resolve template and sequential colorscale safely
+    if theme is None:
+        resolved_theme = pio.templates.default
+        colors = colorscale
+    else:
+        if isinstance(theme, str):
+            resolved_theme = pio.templates[theme] if theme in pio.templates else plasma_dark
+        else:
+            resolved_theme = theme
+        tmpl_cs = getattr(resolved_theme.layout, "colorscale", None)
+        colors = (
+            tmpl_cs.sequential
+            if (tmpl_cs is not None and getattr(tmpl_cs, "sequential", None))
+            else colorscale
+        )
+
+    # Size rows by display mode and convert a constant pixel gap into subplot fraction
+    top_margin, bottom_margin = 70, 50
+    row_px = 195 if show_counts else (26 * n_targets + 56)
+    gap_px = 46 if n_rows > 1 else 0
+    plot_h = n_rows * row_px + max(n_rows - 1, 0) * gap_px
+    total_height = plot_h + top_margin + bottom_margin
+    v_spacing = (
+        min(gap_px / max(plot_h, 1), 0.85 / (n_rows - 1))
+        if n_rows > 1
+        else 0.0
+    )
+
     fig = make_subplots(
         rows=n_rows,
         cols=n_cols,
         subplot_titles=param_names,
-        horizontal_spacing=0.08,
-        vertical_spacing=0.16 if n_rows > 1 else 0.0,
+        horizontal_spacing=0.06 if not show_counts else 0.07,
+        vertical_spacing=v_spacing,
     )
-
-    if theme is None:
-        colors=colorscale
-    else:
-        if isinstance(theme, str):
-            theme = dict(pio.templates).get("theme", plasma_dark)
-        colors = theme.layout.colorscale
 
     for idx, param in enumerate(param_names):
         r, c = (idx // n_cols) + 1, (idx % n_cols) + 1
         sl = report.slices[param]
         z_mat = sl.metrics[metric]  # (O, K)
+        counts = np.asarray(sl.counts)
 
-        # Pass bin counts via customdata so hover tooltips reveal sparse bins immediately
-        counts_grid = np.broadcast_to(sl.counts[None, :], z_mat.shape)
+        if show_counts:
+            # Stack O equal-height segments so total bar height == bin sample count
+            seg_height = np.where(counts > 0, counts / max(n_targets, 1), 0.0)
+            for o_idx, target_name in enumerate(report.target_names):
+                z_row = np.asarray(z_mat[o_idx], dtype=float)
+                color_vals = np.where(np.isfinite(z_row), z_row, 0.0)
+                custom = np.column_stack([counts, z_row])
 
-        fig.add_trace(
-            go.Heatmap(
-                z=z_mat,
-                x=sl.centers,
-                y=report.target_names,
-                customdata=counts_grid,
-                colorscale=colors,
-                zmin=0.0,
-                zmax=zmax,
-                showscale=(idx == 0),
-                colorbar=(
-                    dict(title=cbar_title, tickformat=tick_fmt)
-                    if idx == 0
-                    else None
+                fig.add_trace(
+                    go.Bar(
+                        x=sl.centers,
+                        y=seg_height,
+                        customdata=custom,
+                        marker=dict(
+                            color=color_vals,
+                            coloraxis="coloraxis",
+                            line=dict(width=0),
+                        ),
+                        showlegend=False,
+                        hovertemplate=(
+                            f"{param}: %{{x:.4g}}<br>"
+                            f"Output: {target_name}<br>"
+                            f"{metric.upper()}: %{{customdata[1]:.4g}}<br>"
+                            "Samples in bin: %{customdata[0]:,}<extra></extra>"
+                        ),
+                    ),
+                    row=r,
+                    col=c,
+                )
+            fig.update_yaxes(
+                type="log" if log_counts else "linear",
+                title_text="Count" if c == 1 else None,
+                scaleanchor=None,
+                row=r,
+                col=c,
+            )
+        else:
+            counts_grid = np.broadcast_to(counts[None, :], z_mat.shape)
+            fig.add_trace(
+                go.Heatmap(
+                    z=z_mat,
+                    x=sl.centers,
+                    y=report.target_names,
+                    customdata=counts_grid,
+                    coloraxis="coloraxis",
+                    hovertemplate=(
+                        f"{param}: %{{x:.4g}}<br>"
+                        "Output: %{y}<br>"
+                        f"{metric.upper()}: %{{z:.4g}}<br>"
+                        "Samples in bin: %{customdata:,}<extra></extra>"
+                    ),
                 ),
-                hovertemplate=(
-                    f"{param}: %{{x:.4g}}<br>"
-                    "Output: %{y}<br>"
-                    f"{metric.upper()}: %{{z:.4g}}<br>"
-                    "Samples in bin: %{customdata:,}<extra></extra>"
-                ),
-            ),
+                row=r,
+                col=c,
+            )
+            fig.update_yaxes(
+                type="category",
+                showticklabels=(c == 1),
+                scaleanchor=None,
+                constrain="domain",
+                row=r,
+                col=c,
+            )
+
+        fig.update_xaxes(
+            type="log" if sl.is_log else "linear",
+            scaleanchor=None,
             row=r,
             col=c,
         )
 
-        if sl.is_log:
-            fig.update_xaxes(type="log", row=r, col=c)
-
+    mode_label = "Sample Density & Error" if show_counts else "Binned Error"
     fig.update_layout(
-        template=theme if theme is not None else pio.templates.default,
-        title=dict(text=f"Surrogate Binned Error — {cbar_title}", x=0.5),
-        height=310 * n_rows,
+        template=resolved_theme,
+        title=dict(text=f"Surrogate {mode_label} — {cbar_title}", x=0.5),
+        height=total_height,
         width=360 * n_cols,
-        margin=dict(l=65, r=80, t=75, b=60),
+        barmode="stack",
+        bargap=0.06,
+        coloraxis=dict(
+            colorscale=colors,
+            cmin=0.0,
+            cmax=zmax,
+            colorbar=dict(title=cbar_title, tickformat=tick_fmt),
+        ),
+        margin=dict(l=65, r=80, t=top_margin, b=bottom_margin),
     )
     return fig
 

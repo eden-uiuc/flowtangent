@@ -66,19 +66,29 @@ def _is_static_attr(obj: Any, attr_name: str) -> bool:
                 return False
     return False
 
+def _clone_with_attr(container: Any, attr_name: str, value: Any) -> Any:
+    """Return a shallow clone of `container` with `attr_name` set to `value`, bypassing __init__."""
+    if not hasattr(container, attr_name):
+        raise AttributeError(f"'{type(container).__name__}' object has no attribute '{attr_name}'")
+
+    if isinstance(container, tuple) and hasattr(container, "_replace"):
+        return container._replace(**{attr_name: value})
+
+    cls = type(container)
+    if hasattr(container, "__dict__") and not getattr(cls, "__slots__", ()):
+        cloned = object.__new__(cls)
+        cloned.__dict__.update(container.__dict__)
+        object.__setattr__(cloned, attr_name, value)
+        return cloned
+
+    cloned = copy.copy(container)
+    object.__setattr__(cloned, attr_name, value)
+    return cloned
+
 def _set_attr_or_item(container: Any, step: Any, value: Any) -> Any:
     """Return a new container with `step` (str attr name or int/slice index) set to `value`."""
     if isinstance(step, str):
-        if dataclasses.is_dataclass(container):
-            field_map = {f.name: f for f in dataclasses.fields(container)}
-            if step in field_map and field_map[step].init:
-                return dataclasses.replace(container, **{step: value})  #type: ignore
-            cloned = copy.copy(container)
-            object.__setattr__(cloned, step, value)
-            return cloned
-        cloned = copy.copy(container)
-        setattr(cloned, step, value)
-        return cloned
+        return _clone_with_attr(container, step, value)
 
     if isinstance(step, (int, np.integer)):
         idx = int(step)

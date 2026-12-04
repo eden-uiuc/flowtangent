@@ -35,7 +35,6 @@ from ...functional.aero.shocks import oblique_shock, theta_beta_mach
 from ...functional.aero.transonic import ensemble_CL_spline, peaked_CL_spline
 from ...sim.initialize import initialize_aerodynamics
 from ...utils import Module, TreePath, field, io, method_field, static_field, update
-from ...utils.typing import _
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  API Setup
@@ -415,12 +414,12 @@ def merge_lattices(lat_list: list[LatticeData]) -> LatticeData:
 class VORJAXData(Module):
     lattice: LatticeData = field(LatticeData)
 
-    VICs: jax.Array = _
-    boundary_conditions: jax.Array = _
-    relative_velocity: jax.Array = _
-    singularities: jax.Array = _
-    Gamma: jax.Array = _
-    dCp: jax.Array = _  # noqa: N815
+    VICs: jax.Array
+    boundary_conditions: jax.Array
+    relative_velocity: jax.Array
+    singularities: jax.Array
+    Gamma: jax.Array
+    dCp: jax.Array  # noqa: N815
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -2387,8 +2386,8 @@ class VORJAX(Process):
     name: str = static_field("Aerodynamics")
     steps: tuple = field(lambda: (InitializeVORJAX(), AnalyzeVORJAX()))
 
-    initialize: Process = _
-    analyze: Process | tuple = _
+    initialize: Process
+    analyze: Process | tuple
 
     def __init__(self, name: str = "Aerodynamics", steps: Optional[tuple] = None, remesh: bool = True) -> None:
 

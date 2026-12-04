@@ -16,7 +16,6 @@ from .. import utils as ftu
 from ..opt import _funcs as opt_funcs
 from ..utils import Module, TreePath, TreePathLike, field, method_field, static_field
 from ..utils.data import DataLoader, Dataset, StreamingDataset, LatentDataLoader, RandomSampler, random_split
-from ..utils.typing import _
 from .manifolds import Manifold
 from .surrogates import Surrogate, SurrogateEvaluation
 
@@ -76,8 +75,8 @@ class Parameter(Module):
 class RequirementEvaluation(Module):
     """Payload returned by a Requirement's evaluate method."""
 
-    met: jax.Array = _
-    residual: jax.Array = _  # Positive = margin of safety, Negative = violation
+    met: jax.Array
+    residual: jax.Array  # Positive = margin of safety, Negative = violation
     probability: Optional[jax.Array] = None
 
     log_likelihood: Optional[jax.Array] = None
@@ -133,7 +132,7 @@ class Requirement(Parameter):
     ) -> RequirementEvaluation:
 
         if not self._is_custom_extractor:
-            val = vals_dict[self.name]
+            val = vals_dict[self.name] #type: ignore
         else:
             val = self.extract_func(vals_dict)  # type: ignore
 
@@ -185,18 +184,18 @@ class DesignSpace(Module):
     and standard gradient-based optimization.
     """
 
-    dataset: Dataset = field(_)
+    dataset: Dataset
     strict_dataset: bool = static_field(True)
 
-    parameters: tuple[Parameter, ...] = _
-    requirements: tuple[Requirement, ...] = _
+    parameters: tuple[Parameter, ...]
+    requirements: tuple[Requirement, ...] = ()
 
-    manifold: Manifold = _
-    surrogate: Surrogate = _
+    manifold: Manifold
+    surrogate: Surrogate
 
     solver: Any = optx.BFGS
 
-    _unravel: Callable = method_field(_)
+    _unravel: Callable = method_field(ftu.null_step)
 
     @property
     def _param_map(self):
@@ -214,7 +213,7 @@ class DesignSpace(Module):
     def X(self) -> jax.Array:
         """Extracts all physical inputs from the dataset as a packed [N, D] array."""
         # Because self.inputs is sorted, this guarantees the exact same
-        # packing order as ravel_pytree!
+        # packing order as ravel_pytree
         cols = [jnp.atleast_1d(getattr(self.dataset, str(p.name))) for p in self.inputs]
         return jnp.column_stack(cols)
 
@@ -296,7 +295,7 @@ class DesignSpace(Module):
 
         if test_split is not None:
             assert split_key is not None, "Creating a test dataloader requires a split_key."
-            train_data, test_data = random_split(self.dataset, [1.0-test_split, test_split], split_key)
+            train_data, test_data = random_split(self.dataset, [1.0-test_split, test_split], split_key)  #type: ignore
         else:
             train_data = self.dataset
 
@@ -323,7 +322,7 @@ class DesignSpace(Module):
 
         train_dl = DataLoader(
             dataset=train_ds,
-            batch_size=None,
+            batch_size=None,  #type: ignore
             collate_fn=lambda x: x,
             **kwargs
         )
@@ -340,7 +339,7 @@ class DesignSpace(Module):
 
             test_dl = DataLoader(
                 dataset=test_ds,
-                batch_size=None,
+                batch_size=None, #type: ignore
                 collate_fn=lambda x: x,
                 **kwargs
             )
@@ -405,7 +404,7 @@ class DesignSpace(Module):
             # Combine physical inputs and predicted outputs into a single dictionary
             full_dict = self.reconstruct(x_in)
             for i, p in enumerate(self.outputs):
-                full_dict[p.name] = preds.mean[i]
+                full_dict[p.name] = preds.mean[i]  #type: ignore
 
             residuals = {}
             for req in self.requirements:
@@ -417,7 +416,7 @@ class DesignSpace(Module):
         preds = self.evaluate(x)
         full_dict = self.reconstruct(x)
         for i, p in enumerate(self.outputs):
-            full_dict[p.name] = preds.mean[i]
+            full_dict[p.name] = preds.mean[i]  #type: ignore
 
         jacobians = jax.jacrev(_get_residuals)(x) if compute_derivatives else {}
 
@@ -458,7 +457,7 @@ class DesignSpace(Module):
         # Create a vmap-able function to check feasibility across a batch
         def check_batch_feasible(x_batch_point):
             req_evals = self.evaluate_requirements(x_batch_point)
-            return jnp.all(jnp.array([req_evals[name].met for name in req_names]))
+            return jnp.all(jnp.array([req_evals[name].met for name in req_names]))  #type: ignore
 
         check_batch_vmap = jax.vmap(check_batch_feasible)
 
@@ -669,9 +668,9 @@ class DesignSpace(Module):
 
 
 class DesignSubspace(Module):
-    base_space: Any = _
-    latent_bounds: Optional[tuple[jax.Array, jax.Array]] = _
-    primal_bounds: Optional[dict[str, tuple[Optional[float], Optional[float]]]] = _
+    base_space: Any
+    latent_bounds: Optional[tuple[jax.Array, jax.Array]]
+    primal_bounds: Optional[dict[str, tuple[Optional[float], Optional[float]]]]
 
     def __getattr__(self, name: str):
         """

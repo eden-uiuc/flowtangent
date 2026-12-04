@@ -15,7 +15,6 @@ import jax
 import jax.numpy as jnp
 
 from ...utils.base import Module, ModuleMeta, _resolve_class_annotations, _is_non_field_hint, empty_array
-from ...utils.typing import _Placeholder
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -56,8 +55,7 @@ class StateDataMeta(ModuleMeta):
             if _is_non_field_hint(hint):
                 continue
 
-            val = namespace.get(key)
-            if key not in namespace or isinstance(val, _Placeholder):
+            if key not in namespace:
                 args = get_args(hint)
                 hint_str = f"{raw_hint} {hint} " + " ".join(str(a) for a in args)
                 if any(tok in hint_str for tok in ("ndarray", "Array", "TimeScalar", "TimeVector")):
