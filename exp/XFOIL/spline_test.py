@@ -28,14 +28,14 @@ def test_splines():
 
     t_bez_init = time.time()
     # print("Bezier at s=0.5:", bezier.evaluate_points(0.5))
-    bezier_curve = bezier.evaluate(0.0, n_points=100)
+    bezier_curve = bezier.get_spline_pts()
     t_bez_eval = time.time()
 
     bspline = BSpline(control_points=control_points, degree=3)
 
     t_bspline_init = time.time()
     # print("BSpline at s=0.5:", bspline.evaluate_points(0.5))
-    bspline_curve = bspline.evaluate(0.0, n_points=100)
+    bspline_curve = bspline.get_spline_pts()
     t_bspline_eval = time.time()
 
 
