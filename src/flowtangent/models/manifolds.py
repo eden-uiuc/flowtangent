@@ -224,7 +224,7 @@ class ScalingManifold(Manifold):
         - 'log_bounded': Exponential sigmoid. Best for variables with strict upper/lower bounds.
         - 'algebraic_bounded': Slower-decaying sigmoid. Best for tight bounds where gradient starvation is a risk.
         - 'softplus': One-sided bound (y > 0). Best for mass, pressure, or physical properties without an upper limit.
-        - 'logarithmic': Base-10 scaling. Best for strictly positive vars. spanning multiple orders of magnitude (e.g., Re).
+        - 'logarithmic': Base-10 scaling. Best for positive vars. spanning several orders of magnitude (e.g., Re).
         - 'normalize': Projects data into z-score for N(0, 1) distribution
     """
 
