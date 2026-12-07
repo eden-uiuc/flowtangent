@@ -499,12 +499,13 @@ def train_model(
     )
 
     tx = optimizer if optimizer is not None else optax.adam(learning_rate)
-    opt_state = tx.init(eqx.filter(model, eqx.is_array))
+    opt_state = tx.init(eqx.filter(model, eqx.is_inexact_array))
 
     @eqx.filter_jit
     def make_step(current_model, current_opt_state, batch):
         (loss, metrics), grads = eqx.filter_value_and_grad(loss_fn, has_aux=True)(current_model, batch)
-        updates, next_opt_state = tx.update(grads, current_opt_state, current_model)
+        params = eqx.filter(current_model, eqx.is_inexact_array)
+        updates, next_opt_state = tx.update(grads, current_opt_state, params)
         next_model = eqx.apply_updates(current_model, updates)
         return next_model, next_opt_state, loss, metrics
 

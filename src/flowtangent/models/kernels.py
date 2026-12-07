@@ -14,11 +14,16 @@ class Kernel(Module):
     def __call__(self, x1: jax.Array, x2: jax.Array) -> jax.Array:
         pass
 
+    @abc.abstractmethod
+    def diag(self, x: jax.Array) -> jax.Array:
+        pass
+    
     @property
     @abc.abstractmethod
     def theta(self) -> Dict[str, jax.Array]:
         """Returns the learnable hyperparameters of the kernel."""
         pass
+
 
     # --- Operator Overloading for Composition ---
     def __add__(self, other: "Kernel") -> "Kernel":
@@ -199,9 +204,23 @@ class Matern52Kernel(Kernel):
         self.variance = jnp.zeros(1)
 
     def __call__(self, x1, x2):
-        r = jnp.sqrt(jnp.sum(((x1 - x2) / jnp.exp(self.lengthscales)) ** 2, axis=-1) + 1e-8)
+        """2D (N1, D) x (N2, D) -> (N1, N2) Matern-5/2 without a 3D broadcast tensor."""
+        inv_ell = jnp.exp(-self.lengthscales)
+        s1 = x1 * inv_ell[None, :]
+        s2 = x2 * inv_ell[None, :]
+        sq_dist = (
+            jnp.sum(s1**2, axis=-1)[:, None]
+            + jnp.sum(s2**2, axis=-1)[None, :]
+            -2.0 * (s1 @s2.T)
+        )
+        r = jnp.sqrt(jnp.maximum(sq_dist, 0.0) + 1e-8)
         sqrt5_r = jnp.sqrt(5.0) * r
         return jnp.exp(self.variance[0]) * (1.0 + sqrt5_r + (5.0 / 3.0) * r**2) * jnp.exp(-sqrt5_r)
+
+    def diag(self, x):
+        """Exact diagonal k(x_i, x_i) for stationary Matern-5/2: shape (N,)."""
+        return jnp.broadcast_to(jnp.exp(self.variance[0]), (x.shape[0],))
+
 
     @property
     def theta(self):

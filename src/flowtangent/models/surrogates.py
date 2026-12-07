@@ -1,7 +1,7 @@
 import abc
 import math
 from itertools import combinations, product
-from typing import Any, List, Literal, Optional, Sequence, TypeAlias, Union
+from typing import Any, List, Literal, Callable, Optional, Sequence, TypeAlias, Union
 
 import equinox as eqx
 import jax
@@ -29,6 +29,13 @@ class SurrogateEvaluation(Module):
     @property
     def is_probabilistic(self) -> bool:
         return self.variance is not None or self.samples is not None
+
+    def __add__(self, other: "SurrogateEvaluation") -> "SurrogateEvaluation":
+        return jax.tree_util.tree_map(
+            _sum_optional,
+            [self, other],
+            is_leaf=lambda v: v is None,
+        )
 
 
 # --- Residual Loader for AdditiveSurrogate ---
@@ -188,6 +195,9 @@ class Surrogate(Module):
 
         return CompositeSurrogate(left + right)
 
+    def __call__(self, x: jax.Array, compute_derivatives: bool=False) -> SurrogateEvaluation:
+        return self.predict(x, compute_derivatives)
+
 
 class CompositeSurrogate(Surrogate):
     surrogates: list[Surrogate]
@@ -285,11 +295,12 @@ class AdditiveSurrogate(Surrogate):
 
     def predict(self, x: jax.Array, compute_derivatives: bool = False) -> "SurrogateEvaluation":
         y_parts = [s.predict(x, compute_derivatives=compute_derivatives) for s in self.surrogates]
-        return jax.tree_util.tree_map(
-            _sum_optional,
-            *y_parts,
-            is_leaf=lambda v: v is None,
-        )
+        return sum(y_parts)
+        # return jax.tree_util.tree_map(
+        #     _sum_optional,
+        #     *y_parts,
+        #     is_leaf=lambda v: v is None,
+        # )
 
     def fit(
         self,
@@ -539,12 +550,13 @@ class PolynomialChaos(Surrogate):
     def _predict_single(self, z: jax.Array) -> jax.Array:
         return self._eval_basis_single(z) @ self._coefficients
 
-    def predict(self, x: jax.Array, compute_derivatives: bool = False) -> "SurrogateEvaluation":
+    def predict(self, x: jax.Array, compute_derivatives: bool = False, compute_variance: bool=False) -> "SurrogateEvaluation":
 
         mean = jax.vmap(self._predict_single)(x)
+        var = self.epistemic_variance(x) if compute_variance else None
         derivatives = jax.vmap(jax.jacrev(self._predict_single))(x) if compute_derivatives else None
 
-        return SurrogateEvaluation(mean=mean, derivative=derivatives)
+        return SurrogateEvaluation(mean=mean, variance=var, derivative=derivatives)
 
     def fit(
         self,
@@ -725,6 +737,7 @@ class RadialBasisFunction(Surrogate):
 class SVGPR(Surrogate):
     name: str | None = "SVGPR"
     kernel: Kernel
+    mean_surrogate: Optional[Surrogate | Callable]
 
     input_dim: int
     output_dim: int
@@ -746,6 +759,7 @@ class SVGPR(Surrogate):
         input_dim: int,
         output_dim: int,
         kernel: Kernel,
+        mean_surrogate: Optional[Surrogate | Callable] = None,
         num_inducing: int = 128,
         initial_inducing_points: Optional[jax.Array] = None,
         jitter: float = 1e-5,
@@ -762,6 +776,8 @@ class SVGPR(Surrogate):
         self.kernel = kernel
         self.jitter = jitter
         self.complexity_weight = complexity_weight
+
+        self.mean_surrogate = mean_surrogate
 
         k1, k2 = jax.random.split(key)
 
@@ -785,7 +801,7 @@ class SVGPR(Surrogate):
         diag = jnp.diag(jnp.exp(jnp.diag(self._variational_cov)))
         return off_diag + diag
 
-    def _predict_normalized(self, x):
+    def _predict_normalized_64(self, x):
         """Internal forward pass with normalized outputs"""
         K_xz = jax.vmap(lambda z: self.kernel(x, z))(self._inducing_points)
 
@@ -809,37 +825,104 @@ class SVGPR(Surrogate):
 
         return means, var
 
+    def _predict_normalized(self, x):
+        Z = self._inducing_points
+        M = Z.shape[0]
+
+        K_zz = self.kernel(Z, Z)
+        diag_scale = jax.lax.stop_gradient(jnp.mean(jnp.diag(K_zz)))
+        jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
+        K_zz = K_zz + jitter_val * jnp.eye(M, dtype=K_zz.dtype)
+        L_64 = jax.scipy.linalg.cholesky(K_zz, lower=True)
+
+        K_zx_32 = self.kernel(Z, x).astype(jnp.float32)
+        L_32 = L_64.astype(jnp.float32)
+
+        V_32 = jax.scipy.linalg.solve_triangular(L_32, K_zx_32, lower=True)
+        m_u_32 = self._variational_mean.astype(jnp.float32)
+        means = (V_32.T @ m_u_32).astype(x.dtype)
+
+        L_var_32 = self._get_L_var().astype(jnp.float32)
+        if L_var_32.ndim == 2:
+            LV_32 = jnp.matmul(L_var_32.T, V_32, precision=jax.lax.Precision.HIGHEST)
+            var_ind = jnp.sum(LV_32.astype(x.dtype) ** 2, axis=0)
+        else:
+            LV_32 = jnp.einsum(
+                "qij,ib->qjb", L_var_32, V_32, precision=jax.lax.Precision.HIGHEST
+            )
+            var_ind = jnp.sum(LV_32.astype(X.dtype) ** 2, axis=1).T
+
+        v_norm_sq = jnp.sum(V_32.astype(x.dtype) ** 2, axis=0)
+        k_xx = self.kernel.diag(x)
+        noise_var = jnp.exp(self._noise_variance)
+
+        if var_ind.ndim == 2:
+            base_diff = jnp.maximum(k_xx - v_norm_sq, 0.0)[:, None]
+            var = base_diff + var_ind + noise_var
+        else:
+            var = jnp.maximum(k_xx - v_norm_sq, 0.0) + var_ind + noise_var
+            if means.ndim == 2 and noise_var.ndim >= 1 and var.ndim == 1:
+                var = var[:, None] if (self._noise_variance.ndim >= 1 and self._noise_variance.shape[0] == means.shape[1]) else var
+
+        return means, var
+        
+
+    def _eval_mean(self, x: jax.Array) -> jax.Array:
+        """Evaluate mean_surrogate safely for either 1D (D,) or 2D (B, D) inputs."""
+        if self.mean_surrogate is None:
+            return jnp.zeros(x.shape[:-1] + (self.output_dim,), dtype=x.dtype)
+        if x.ndim == 1:
+            return self.mean_surrogate.predict(x[None, :]).mean[0]
+        return self.mean_surrogate.predict(x).mean
+
     def predict(self, x, compute_derivatives=False):
-        norm_means, norm_var = self._predict_normalized(x)
+        if x.ndim == 1:
+            mu_norm, var_norm = self._predict_normalized(x)
+        else:
+            mu_norm, var_norm = jax.vmap(self._predict_normalized)(x)
 
-        phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self.scale_mean)
-        phys_var = norm_var * (jnp.asarray(self.scale_std) ** 2)
+        var_norm = var_norm.reshape(mu_norm.shape)
 
-        return SurrogateEvaluation(mean=phys_means, variance=phys_var)
+        mu = jnp.asarray(self.scale_mean) + jnp.asarray(self.scale_std) * mu_norm
+        var = (jnp.asarray(self.scale_std) ** 2) * var_norm
+
+        if self.mean_surrogate is not None:
+            mu = mu + self._eval_mean(x).reshape(mu.shape)
+
+        return SurrogateEvaluation(mean=mu, variance=var)
 
     def fit(
         self,
         data: _loader,
         learning_rate: float | Schedule = 1e-2,
         epochs: int = 100,
+        freeze_mean: bool = True,
         **kwargs,
     ):
 
         N = _resolve_num_samples(data)
 
-        def loss_fn(model, batch):
+        def loss_fn(model: "SVGPR", batch: jax.Array):
             sig_scl = jnp.asarray(model.scale_std)
             mu_scl = jnp.asarray(model.scale_mean)
 
             x_train, y_train = batch
-            y_train = (y_train - mu_scl) / sig_scl
-
             B = x_train.shape[0]
-
-            mu, sigma = jax.vmap(model._predict_normalized)(x_train)
+            
+            if model.mean_surrogate is not None:
+                mean_pred = model._eval_mean(x_train).reshape(y_train.shape)
+                if freeze_mean:
+                    mean_pred = jax.lax.stop_gradient(mean_pred)
+                y_res = y_train - mean_pred
+            else:
+                y_res = y_train
+            
+            y_norm = (y_res - mu_scl) / sig_scl
+            self_mu, sigma = model._predict_normalized(x_train)
+            sigma = sigma.reshape(self_mu.shape)
 
             # Compute NLL
-            diff = y_train - mu
+            diff = y_norm - self_mu
             batch_data_fit = 0.5 * jnp.sum(jnp.log(2 * jnp.pi * sigma)) + 0.5 * jnp.sum((diff**2) / sigma)
             data_fit = batch_data_fit * (N / B)
 
@@ -855,11 +938,11 @@ class SVGPR(Surrogate):
             kl_div = 0.5 * (trace_term + mean_term - M - log_det_S)
 
             complexity_penalty = model.complexity_weight * kl_div
-            diff_phys = diff * sig_scl
+            mae_phys = jnp.mean(jnp.abs(diff) * sig_scl, axis=0)
 
             return data_fit + complexity_penalty, {
                 f"{model.name} NLL": batch_data_fit / B,
-                f"{model.name} MAE": jnp.mean(jnp.abs(diff_phys), axis=0),
+                f"{model.name} MAE": mae_phys,
                 f"{model.name} KL": kl_div,
             }
 

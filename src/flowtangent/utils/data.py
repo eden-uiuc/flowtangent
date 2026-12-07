@@ -358,7 +358,7 @@ class Dataset(Module):
                     jnp.nan if jnp.issubdtype(data.dtype, jnp.floating) else 0,
                     dtype=data.dtype,
                 )
-                full_data = full_data.loc[self._indices].set(data)
+                full_data = full_data.at[self._indices].set(data)  #noqa: PD008
 
         new_virtuals = {**self._virtual_columns, name: full_data}
         new_ds = eqx.tree_at(lambda d: d._virtual_columns, self, new_virtuals)
@@ -1606,9 +1606,9 @@ class XArrayDataset(Dataset):
                 reduce_dims = [d for d in col_data.dims if d not in row_dims]
 
                 if reduce_dims:
-                    col_valid = ~col_data.isna().any(dim=reduce_dims)
+                    col_valid = ~col_data.isnull().any(dim=reduce_dims)
                 else:
-                    col_valid = ~col_data.isna()
+                    col_valid = ~col_data.isnull()
 
                 # Xarray's '&' operator automatically broadcasts mismatched dimensions!
                 # (e.g., if one column only has 'run' and another has 'run' + 'alpha')

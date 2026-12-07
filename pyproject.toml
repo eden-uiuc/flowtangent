@@ -125,7 +125,7 @@ section-order = [
 # Ignore unused imports (F401) and import sorting (I) globally for init files
 "__init__.py" = ["F401", "I","E402"]
 "src/flowtangent/components/airfoils/_data.pyi" = ["N816"] # Ignore case for airfoil names
-"src/flowtangent/utils/data.py" = ["PD011"] # Ignore Pandas inspection on XArray
+"src/flowtangent/utils/data.py" = ["PD011", "PD003"] # Ignore Pandas inspection on XArray
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]       # Only look for tests in the tests/ directory
