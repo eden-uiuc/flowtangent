@@ -33,8 +33,8 @@ def null_step(*args) -> tuple:
     return args
 
 
-
 T = TypeVar("T")
+
 
 # --- field ---
 @typing.overload
@@ -100,6 +100,7 @@ def field(*args: Any, **kwargs: Any) -> Any:
         return eqx.field(default_factory=lambda: initializer, **kwargs)
     return eqx.field(default=initializer, **kwargs)
 
+
 # --- static_field ---
 @typing.overload
 def static_field(
@@ -149,6 +150,7 @@ def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: 
 
 FLOWTANGENT_REGISTRY = {}
 
+
 def _resolve_class_annotations(namespace: dict[str, Any]) -> dict[str, Any]:
     """Read class annotations, supporting Python 3.14+ deferred annotations."""
     annotations = namespace.get("__annotations__", {})
@@ -157,10 +159,9 @@ def _resolve_class_annotations(namespace: dict[str, Any]) -> dict[str, Any]:
 
         annotate = annotationlib.get_annotate_from_class_namespace(namespace)
         if annotate is not None:
-            annotations = annotationlib.call_annotate_function(
-                annotate, annotationlib.Format.FORWARDREF
-            )
+            annotations = annotationlib.call_annotate_function(annotate, annotationlib.Format.FORWARDREF)
     return annotations
+
 
 def _is_non_field_hint(hint: Any) -> bool:
     """Skip ClassVar and KW_ONLY pseudo-annotations."""
@@ -170,11 +171,10 @@ def _is_non_field_hint(hint: Any) -> bool:
     if isinstance(hint, str):
         s = hint.strip()
         return (
-            s == "ClassVar"
-            or s.startswith(("ClassVar[", "typing.ClassVar"))
-            or s in ("KW_ONLY", "dataclasses.KW_ONLY")
+            s == "ClassVar" or s.startswith(("ClassVar[", "typing.ClassVar")) or s in ("KW_ONLY", "dataclasses.KW_ONLY")
         )
     return False
+
 
 @dataclass_transform(
     kw_only_default=True,
@@ -202,13 +202,16 @@ class ModuleMeta(_EqxModuleMeta):
 
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
-    def __init__(cls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):  #noqa: N805
+    def __init__(cls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):  # noqa: N805
         # Consume `kw_only` here too, since Python passes class kwargs to both __new__ and __init__
         super().__init__(name, bases, namespace, **kwargs)
 
+
 class _ModuleRoot(eqx.Module, metaclass=ModuleMeta):
     """Internal root binding ModuleMeta so Pylance treats Module itself as a dataclass."""
+
     pass
+
 
 class Module(_ModuleRoot):
     """Base class for all FlowTangent models, components, and state data structures.
@@ -309,7 +312,3 @@ class Module(_ModuleRoot):
                 raise AttributeError(f"Unable to resolve field name for {self}.")
 
         return str(actual_name).replace(" ", "_").lower()
-
-
-
-

@@ -93,9 +93,11 @@ class ControlSurface(Component):
                 )
             )
 
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Wing Classes
 # ----------------------------------------------------------------------------------------------------------------------
+
 
 class Wing(Component):
     airfoil: Optional[Airfoil] = None
@@ -481,6 +483,7 @@ class Wing(Component):
 
         return super().add_subcomponent(subcomponent)
 
+
 # Aliases
 WingTwists = WingDimensions
 WingSpans = WingDimensions
@@ -494,5 +497,5 @@ __all__ = [
     "WingTwists",
     "WingSpans",
     "ControlSurface",
-    "RotorBlade"
+    "RotorBlade",
 ]

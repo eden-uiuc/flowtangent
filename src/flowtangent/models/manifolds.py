@@ -228,8 +228,8 @@ class ScalingManifold(Manifold):
         - 'normalize': Projects data into z-score for N(0, 1) distribution
     """
 
-    method: Literal["linear", "log_bounded", "algebraic_bounded", "softplus", "logarithmic", "normalize"] = static_field(
-        "normalize"
+    method: Literal["linear", "log_bounded", "algebraic_bounded", "softplus", "logarithmic", "normalize"] = (
+        static_field("normalize")
     )
 
     scale_factors: jax.Array
@@ -241,7 +241,9 @@ class ScalingManifold(Manifold):
     def __init__(
         self,
         dim: int = 1,
-        method: Literal["linear", "log_bounded", "algebraic_bounded", "softplus", "logarithmic", "normalize"] = "normalize",
+        method: Literal[
+            "linear", "log_bounded", "algebraic_bounded", "softplus", "logarithmic", "normalize"
+        ] = "normalize",
         scale_factors: Optional[jax.Array | float] = None,
         bounds_min: Optional[jax.Array | float] = None,
         bounds_max: Optional[jax.Array | float] = None,
@@ -323,7 +325,7 @@ class ScalingManifold(Manifold):
     # 7. Normalization
     # ==========================================================================
     def _normalize_encode(self, x):
-        return (x - self.mean)/(self.std + 1e-6)
+        return (x - self.mean) / (self.std + 1e-6)
 
     def _normalize_decode(self, z):
         return z * (self.std + 1e-6) + self.mean
@@ -351,21 +353,9 @@ class ScalingManifold(Manifold):
         std = X_full.std()
 
         return eqx.tree_at(
-            lambda m: (
-                m.bounds_min,
-                m.bounds_max,
-                m.scale_factors,
-                m.mean,
-                m.std
-                ),
-                self,
-                (
-                    padded_min,
-                    padded_max,
-                    scale_factors,
-                    mean,
-                    std
-                )
+            lambda m: (m.bounds_min, m.bounds_max, m.scale_factors, m.mean, m.std),
+            self,
+            (padded_min, padded_max, scale_factors, mean, std),
         )
 
 
@@ -490,7 +480,9 @@ class KernelPCA(Manifold):
             return jnp.mean((X_target - X_pred) ** 2)
 
         Z_full = jax.vmap(model.encode)(X_full)
-        new_decoder = train_model(model.pre_image_decoder, (Z_full, X_full), decoder_loss, learning_rate=learning_rate, epochs=epochs)
+        new_decoder = train_model(
+            model.pre_image_decoder, (Z_full, X_full), decoder_loss, learning_rate=learning_rate, epochs=epochs
+        )
 
         return eqx.tree_at(lambda m: m.pre_image_decoder, model, new_decoder)
 

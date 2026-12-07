@@ -24,6 +24,7 @@ _loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader
 
 # --- Training Logging ---
 
+
 class TrainingLogger:
     """Base no-op logger (Null Object pattern for logging_mode='off' or headless workers)."""
 
@@ -31,7 +32,10 @@ class TrainingLogger:
         pass
 
     def iter_batches(
-        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"  #noqa: F821
+        self,
+        data: Iterable[Any],
+        epoch: int,
+        stage: Literal["train", "val"] = "train",  # noqa: F821
     ) -> Iterable[Any]:
         return data
 
@@ -65,7 +69,10 @@ class TerminalLogger(TrainingLogger):
         self._epoch_bar = self._tqdm(total=epochs, desc="Training", dynamic_ncols=True)
 
     def iter_batches(
-        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"  #noqa: F821
+        self,
+        data: Iterable[Any],
+        epoch: int,
+        stage: Literal["train", "val"] = "train",  # noqa: F821
     ) -> Iterable[Any]:
         label = "Train" if stage == "train" else "Val"
         desc = "Compiling XLA..." if (epoch == 0 and stage == "train") else f"Epoch {epoch + 1} [{label}]"
@@ -177,6 +184,7 @@ class NotebookLogger(TerminalLogger):
         # Ensure the final epoch is rendered if plot_every > 1 or stop_fn triggered early
         self._refresh_plot()
 
+
 def _in_ray_tune_session() -> bool:
     """Return True only when executing inside an active Ray Tune trial worker."""
     try:
@@ -219,9 +227,7 @@ class RayTuneLogger(TrainingLogger):
             return dict(metrics)
         return {k: v for k, v in metrics.items() if self.metric_filter(k)}
 
-    def _report_with_optional_checkpoint(
-        self, metrics: dict[str, float], model: Any, save_ckpt: bool
-    ) -> None:
+    def _report_with_optional_checkpoint(self, metrics: dict[str, float], model: Any, save_ckpt: bool) -> None:
         if not _in_ray_tune_session():
             return
 
@@ -237,9 +243,7 @@ class RayTuneLogger(TrainingLogger):
         else:
             tune.report(payload)
 
-    def on_epoch_end(
-        self, epoch: int, metrics: dict[str, float], model: Any = None
-    ) -> None:
+    def on_epoch_end(self, epoch: int, metrics: dict[str, float], model: Any = None) -> None:
         self._last_metrics = metrics
         should_ckpt = (
             self.checkpoint_every is not None
@@ -249,9 +253,7 @@ class RayTuneLogger(TrainingLogger):
         self._reported_end_ckpt = should_ckpt
         self._report_with_optional_checkpoint(metrics, model, save_ckpt=should_ckpt)
 
-    def on_train_end(
-        self, history: dict[str, list[float]], model: Any = None
-    ) -> None:
+    def on_train_end(self, history: dict[str, list[float]], model: Any = None) -> None:
         # Ensure final weights are saved on early stop or when epochs % checkpoint_every != 0
         if self.checkpoint_at_end and not self._reported_end_ckpt and self._last_metrics:
             self._report_with_optional_checkpoint(self._last_metrics, model, save_ckpt=True)
@@ -265,6 +267,7 @@ def load_tune_checkpoint(
     """Restore a fitted Equinox model from a `ray.tune.Result.checkpoint`."""
     with checkpoint.as_directory() as ckpt_dir:
         return eqx.tree_deserialise_leaves(Path(ckpt_dir) / checkpoint_filename, skeleton_model)
+
 
 _LOG_CANDIDATE_METRICS = {"loss", "mse", "rmse", "mae", "kl"}
 _UPPER_ACRONYMS = {
@@ -336,9 +339,7 @@ def _group_history_metrics(
             base, split = key, "single"
         groups.setdefault(base, {})[split] = values
 
-    ordered_bases = (["loss"] if "loss" in groups else []) + [
-        k for k in groups if k != "loss"
-    ]
+    ordered_bases = (["loss"] if "loss" in groups else []) + [k for k in groups if k != "loss"]
 
     parsed = [(base, *_split_model_prefix(base)) for base in ordered_bases]
     prefixes = {prefix for _, prefix, _ in parsed if prefix is not None}
@@ -423,11 +424,7 @@ def _build_convergence_figure(history: dict[str, list[Any]]) -> go.Figure:
         if row == n_rows or (idx + n_cols) >= n_metrics:
             fig.update_xaxes(title_text="Epoch", row=row, col=col)
 
-    main_title = (
-        f"Training Convergence — {shared_prefix}"
-        if shared_prefix
-        else "Training Convergence"
-    )
+    main_title = f"Training Convergence — {shared_prefix}" if shared_prefix else "Training Convergence"
     fig.update_layout(
         title=main_title,
         template="plotly_white",
@@ -439,7 +436,7 @@ def _build_convergence_figure(history: dict[str, list[Any]]) -> go.Figure:
 
 
 def resolve_logger(
-    mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",  #noqa: F821
+    mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",  # noqa: F821
     plot_every: int = 1,
     log_every_n_steps: int = 25,
     save_plot_path: str | None = None,
@@ -475,7 +472,9 @@ def resolve_logger(
         return NotebookLogger(plot_every=plot_every, log_every_n_steps=log_every_n_steps)
     return TerminalLogger(log_every_n_steps=log_every_n_steps, save_plot_path=save_plot_path)
 
+
 # --- Model Training ---
+
 
 def train_model(
     model: Any,
@@ -488,7 +487,7 @@ def train_model(
     plot_every: int = 1,
     log_every_n_steps: int = 25,
     save_plot_path: str | None = None,
-    logging_mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",  #noqa: F821
+    logging_mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",  # noqa: F821
     stop_fn: Callable[[dict[str, float], Any], bool] | None = None,
     test_data: "_loader | None" = None,
 ) -> Any:
@@ -558,6 +557,7 @@ def train_model(
         logger.on_train_end(history, model=model)
 
     return model
+
 
 class TransformerBlock(Module):
     """A standard pre-norm transformer block."""

@@ -31,11 +31,10 @@ _METRIC_LABELS: dict[ErrorMetric, tuple[str, str | None]] = {
 
 # --- Diagnostic Plotting ---
 
+
 def manifold_complexity(
-        report: ManifoldComplexityReport,
-        overlay: bool= True,
-        theme: Optional[go.layout.Template | str] = None
-    ):
+    report: ManifoldComplexityReport, overlay: bool = True, theme: Optional[go.layout.Template | str] = None
+):
     """
     Plots empirical variograms and local k-NN Lipschitz histograms from a Manifold Complexity Report.
     """
@@ -53,10 +52,7 @@ def manifold_complexity(
     n_rows = 1 if overlay else n_series
 
     if overlay:
-        plot_titles = (
-            "Manifold Variogram",
-            f"Local Lipschitz Gradients (k={report.k_neighbors})"
-        )
+        plot_titles = ("Manifold Variogram", f"Local Lipschitz Gradients (k={report.k_neighbors})")
     else:
         plot_titles = tuple(
             title
@@ -68,7 +64,8 @@ def manifold_complexity(
         )
 
     fig = make_subplots(
-        rows=n_rows, cols=2,
+        rows=n_rows,
+        cols=2,
         subplot_titles=plot_titles,
         horizontal_spacing=0.1,
         vertical_spacing=0.12 if n_rows > 1 else 0.0,
@@ -78,13 +75,12 @@ def manifold_complexity(
     shared_clip = max(shared_clip, 1e-12)
 
     for idx, name in enumerate(var_names):
-
         row = 1 if overlay else idx + 1
-        color = theme.layout.colorway[idx % len(theme.layout.colorway)]  #type: ignore
+        color = theme.layout.colorway[idx % len(theme.layout.colorway)]  # type: ignore
         symbol = marker_set[idx % len(marker_set)]
 
         gamma = report.semivariance[name]
-        valid_bins = ~np.isnan(gamma)  #type: ignore
+        valid_bins = ~np.isnan(gamma)  # type: ignore
 
         fig.add_trace(
             go.Scatter(
@@ -95,7 +91,7 @@ def manifold_complexity(
                 legendgroup=name,
                 showlegend=overlay and n_series > 1,
                 marker=dict(size=6, color=color, symbol=symbol),
-                line=dict(width=2, color=color)
+                line=dict(width=2, color=color),
             ),
             row=row,
             col=1,
@@ -130,14 +126,15 @@ def manifold_complexity(
             line_dash="dash",
             line_color=color if (overlay and n_series > 1) else theme.layout.font.color,
             line_width=2,
-            row=row, col=2, #type: ignore
+            row=row,
+            col=2,  # type: ignore
         )
 
         fig.add_annotation(
             x=p95_lip,
             y=y_anchor,
-            xref=fig.get_subplot(row, 2).xaxis.plotly_name.replace("axis", ""),  #type: ignore
-            yref=f"{fig.get_subplot(row, 2).yaxis.plotly_name.replace('axis', '')} domain",  #type: ignore
+            xref=fig.get_subplot(row, 2).xaxis.plotly_name.replace("axis", ""),  # type: ignore
+            yref=f"{fig.get_subplot(row, 2).yaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
             text=f"{label_prefix}: {p95_lip:.2f}",
             showarrow=False,
             xanchor="left",
@@ -150,19 +147,22 @@ def manifold_complexity(
         for r in range(1, n_rows + 1):
             fig.update_xaxes(
                 title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>",
-                row=r, col=1,
+                row=r,
+                col=1,
             )
             fig.update_yaxes(title_text="Semivariance", row=r, col=1)
             fig.update_xaxes(
                 title_text="Local Gradient |Δ<i>y</i>| / ‖Δ<i>Z</i>‖<sub>2</sub>",
-                row=r, col=2,
+                row=r,
+                col=2,
             )
             fig.update_yaxes(title_text="Frequency", row=r, col=2)
 
         fig.update_layout(
             template=theme,
             barmode="overlay" if overlay else "relative",
-            height=430 * n_rows, width=1050,
+            height=430 * n_rows,
+            width=1050,
             margin=dict(l=65, r=40, t=70, b=60),
             legend=dict(
                 orientation="h",
@@ -176,11 +176,12 @@ def manifold_complexity(
 
     return fig
 
+
 def top_cliffs(
     report: CliffReport,
     target_name: str | None = None,
     feature_names: Sequence[str] | None = None,
-    theme: Optional[go.layout.Template | str] = None
+    theme: Optional[go.layout.Template | str] = None,
 ) -> go.Figure:
     """Plot the steepest cliff pairs: decoded state/geometry (left) + latent step Δz (right)."""
 
@@ -224,20 +225,31 @@ def top_cliffs(
 
         fig.add_trace(
             go.Scatter(
-                x=feat_labels, y=pair.z_a, mode="lines+markers",
-                name="Point A", legendgroup="A", showlegend=show_leg,
-                line=dict(color=color_a, width=1.5), marker=dict(size=6, color=color_a),
+                x=feat_labels,
+                y=pair.z_a,
+                mode="lines+markers",
+                name="Point A",
+                legendgroup="A",
+                showlegend=show_leg,
+                line=dict(color=color_a, width=1.5),
+                marker=dict(size=6, color=color_a),
             ),
-            row=row, col=1,
+            row=row,
+            col=1,
         )
         fig.add_trace(
             go.Scatter(
-                x=feat_labels, y=pair.z_b, mode="lines+markers",
-                name="Point B", legendgroup="B", showlegend=show_leg,
+                x=feat_labels,
+                y=pair.z_b,
+                mode="lines+markers",
+                name="Point B",
+                legendgroup="B",
+                showlegend=show_leg,
                 line=dict(color=color_b, width=1.5, dash="dash"),
                 marker=dict(size=6, color=color_b, symbol="square"),
             ),
-            row=row, col=1,
+            row=row,
+            col=1,
         )
         fig.update_yaxes(title_text="Latent Value", row=row, col=1)
 
@@ -268,6 +280,7 @@ def top_cliffs(
 
     return fig
 
+
 def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Template | str] = None) -> go.Figure:
     """Plot reliability diagrams with shaded miscalibration area for probabilistic outputs."""
     uq_items = [(k, v) for k, v in report.outputs.items() if v.expected_props is not None]
@@ -276,45 +289,58 @@ def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Temp
 
     n_cols = min(3, len(uq_items))
     n_rows = (len(uq_items) + n_cols - 1) // n_cols
-    titles = [
-        f"{name} (Miscal. Area={m.miscal_area:.3f}, z-Var={m.z_score_variance:.2f})"
-        for name, m in uq_items
-    ]
+    titles = [f"{name} (Miscal. Area={m.miscal_area:.3f}, z-Var={m.z_score_variance:.2f})" for name, m in uq_items]
 
     fig = make_subplots(
-        rows=n_rows, cols=n_cols, subplot_titles=titles,
-        horizontal_spacing=0.08, vertical_spacing=0.15,
+        rows=n_rows,
+        cols=n_cols,
+        subplot_titles=titles,
+        horizontal_spacing=0.08,
+        vertical_spacing=0.15,
     )
 
     for idx, (name, m) in enumerate(uq_items):
         r, c = (idx // n_cols) + 1, (idx % n_cols) + 1
         fig.add_trace(
             go.Scatter(
-                x=[0.0, 1.0], y=[0.0, 1.0], mode="lines",
+                x=[0.0, 1.0],
+                y=[0.0, 1.0],
+                mode="lines",
                 line=dict(color="black", dash="dash", width=1.5),
-                showlegend=False, hoverinfo="skip",
+                showlegend=False,
+                hoverinfo="skip",
             ),
-            row=r, col=c,
+            row=r,
+            col=c,
         )
         fig.add_trace(
             go.Scatter(
-                x=m.expected_props, y=m.observed_props, mode="lines",
-                name=name, showlegend=False,
+                x=m.expected_props,
+                y=m.observed_props,
+                mode="lines",
+                name=name,
+                showlegend=False,
                 line=dict(color="#0072B2", width=2.5),
-                fill="tonexty", fillcolor="rgba(0, 114, 178, 0.20)",
+                fill="tonexty",
+                fillcolor="rgba(0, 114, 178, 0.20)",
             ),
-            row=r, col=c,
+            row=r,
+            col=c,
         )
         fig.update_xaxes(title_text="Expected Coverage", range=[0, 1], row=r, col=c)
-        fig.update_yaxes(title_text="Observed Coverage", range=[0, 1], scaleanchor=f"x{idx+1 if idx else ''}", row=r, col=c)
+        fig.update_yaxes(
+            title_text="Observed Coverage", range=[0, 1], scaleanchor=f"x{idx + 1 if idx else ''}", row=r, col=c
+        )
 
     fig.update_layout(
         template=theme if theme is not None else pio.templates.default,
         title=dict(text="Predictive Interval Calibration", x=0.5),
-        height=380 * n_rows, width=380 * n_cols,
+        height=380 * n_rows,
+        width=380 * n_cols,
         margin=dict(l=60, r=40, t=75, b=60),
     )
     return fig
+
 
 def error_heatmaps(
     report: SlicingReport,
@@ -354,11 +380,7 @@ def error_heatmaps(
         else:
             resolved_theme = theme
         tmpl_cs = getattr(resolved_theme.layout, "colorscale", None)
-        colors = (
-            tmpl_cs.sequential
-            if (tmpl_cs is not None and getattr(tmpl_cs, "sequential", None))
-            else colorscale
-        )
+        colors = tmpl_cs.sequential if (tmpl_cs is not None and getattr(tmpl_cs, "sequential", None)) else colorscale
 
     # Size rows by display mode and convert a constant pixel gap into subplot fraction
     top_margin, bottom_margin = 70, 50
@@ -366,11 +388,7 @@ def error_heatmaps(
     gap_px = 46 if n_rows > 1 else 0
     plot_h = n_rows * row_px + max(n_rows - 1, 0) * gap_px
     total_height = plot_h + top_margin + bottom_margin
-    v_spacing = (
-        min(gap_px / max(plot_h, 1), 0.85 / (n_rows - 1))
-        if n_rows > 1
-        else 0.0
-    )
+    v_spacing = min(gap_px / max(plot_h, 1), 0.85 / (n_rows - 1)) if n_rows > 1 else 0.0
 
     fig = make_subplots(
         rows=n_rows,
@@ -475,9 +493,10 @@ def error_heatmaps(
     )
     return fig
 
+
 __all__ = [
     "manifold_complexity",
     "top_cliffs",
     "calibration_curves",
-    "error_heatmaps"
+    "error_heatmaps",
 ]

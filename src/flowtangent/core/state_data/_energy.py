@@ -156,6 +156,7 @@ class BatteryPackConditions(NodeState):
 #  Energy Networks
 # ----------------------------------------------------------------------------------------------------------------------
 
+
 class NetworkState(NodeState):
     name: str | None = field("Energy Network", static=True)
 
@@ -205,6 +206,7 @@ class TurbofanState(NetworkState):
     bypass_ratio: TimeScalar
     target_thrust: TimeScalar
     target_temperature: TimeScalar
+
 
 class RotorState(NetworkState):
     name: str | None = static_field("Rotor Network")

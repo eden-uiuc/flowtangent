@@ -30,6 +30,7 @@ class SurrogateEvaluation(Module):
     def is_probabilistic(self) -> bool:
         return self.variance is not None or self.samples is not None
 
+
 # --- Residual Loader for AdditiveSurrogate ---
 class _ResidualLoader:
     """Re-iterable loader proxy that subtracts frozen prior surrogates per batch
@@ -63,9 +64,11 @@ class _ResidualLoader:
         # Delegates .dataset, batch_size, sharding/device metadata, etc.
         return getattr(self._base_loader, name)
 
+
 # --- DataLoader Compatibility Helper ---
 
 _loader: TypeAlias = DataLoader | LatentDataLoader | SlicedDataLoader | _ResidualLoader
+
 
 def _resolve_num_samples(loader: _loader) -> int:
     """Return total sample count (never batch count) across nested FT loaders."""
@@ -127,11 +130,11 @@ def _get_full_XY(data: _loader | tuple) -> tuple[jax.Array, jax.Array]:
         Y_list.append(batch[1])
     return jnp.concatenate(X_list, axis=0), jnp.concatenate(Y_list, axis=0)
 
+
 # ==========================================
 # Surrogate Base Classes
 # ==========================================
 class Surrogate(Module):
-
     input_dim: int
     output_dim: int
 
@@ -185,8 +188,8 @@ class Surrogate(Module):
 
         return CompositeSurrogate(left + right)
 
-class CompositeSurrogate(Surrogate):
 
+class CompositeSurrogate(Surrogate):
     surrogates: list[Surrogate]
 
     input_dim: int
@@ -220,6 +223,7 @@ class CompositeSurrogate(Surrogate):
 
         return update(self, "surrogates", new_surrogates)
 
+
 def _sum_optional(*leaves: Any) -> Any:
     present = [v for v in leaves if v is not None]
     if not present:
@@ -227,13 +231,13 @@ def _sum_optional(*leaves: Any) -> Any:
     # Start from present[0] rather than Python int `0` to avoid extra scalar promotion
     return sum(present[1:], present[0])
 
-def _make_residual_data(
-    data: "_loader", fitted_stages: list["Surrogate"]
-) -> _loader:
+
+def _make_residual_data(data: "_loader", fitted_stages: list["Surrogate"]) -> _loader:
     """Return residual (X, R) tuple for array inputs or _ResidualLoader for loaders."""
     if not fitted_stages:
         return data
     return _ResidualLoader(data, fitted_stages)
+
 
 def _compute_target_stats(data: _loader, output_dim: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
     """Streaming Welford pass to compute (mean, std) of residual targets."""
@@ -258,8 +262,8 @@ def _compute_target_stats(data: _loader, output_dim: int) -> tuple[tuple[float, 
     std = jnp.where(std > 1e-12, std, 1.0)
     return tuple(np.asarray(mean).tolist()), tuple(np.asarray(std).tolist())
 
-class AdditiveSurrogate(Surrogate):
 
+class AdditiveSurrogate(Surrogate):
     surrogates: list[Surrogate]
 
     def __init__(self, surrogates: list[Surrogate], **kwargs):
@@ -278,8 +282,6 @@ class AdditiveSurrogate(Surrogate):
         self.surrogates = surrogates
         self.input_dim = in_dim
         self.output_dim = out_dim
-
-
 
     def predict(self, x: jax.Array, compute_derivatives: bool = False) -> "SurrogateEvaluation":
         y_parts = [s.predict(x, compute_derivatives=compute_derivatives) for s in self.surrogates]
@@ -317,11 +319,7 @@ class AdditiveSurrogate(Surrogate):
 
             # Transform either per-stage test_data or shared test_data into stage residuals
             raw_val = stage_kw.pop("test_data", base_test_data)
-            stage_val = (
-                _make_residual_data(raw_val, fitted_surrogates)
-                if raw_val is not None
-                else None
-            )
+            stage_val = _make_residual_data(raw_val, fitted_surrogates) if raw_val is not None else None
 
             if idx > 0 and auto_scale_residuals and hasattr(s, "scale_mean") and hasattr(s, "scale_std"):
                 r_mean, r_std = _compute_target_stats(stage_data, self.output_dim)
@@ -341,6 +339,7 @@ class AdditiveSurrogate(Surrogate):
 
         return update(self, "surrogates", fitted_surrogates)
 
+
 # ==========================================
 # Classical & Statistical Surrogates
 # ==========================================
@@ -348,9 +347,11 @@ class AdditiveSurrogate(Surrogate):
 # Type hint for PCE basis
 PolyKind = Literal["hermite", "legendre", "algebraic_legendre"]
 
+
 @eqx.filter_jit
 def _eval_PCE_basis_batch(model: "PolynomialChaos", z_b: jax.Array) -> jax.Array:
     return jax.vmap(model._eval_basis_single)(z_b)
+
 
 @eqx.filter_jit
 def _update_PCE_gram_step(
@@ -371,11 +372,11 @@ def _update_PCE_gram_step(
     y_sq_next = y_sq + weight * (jnp.mean(y_b**2, axis=0) - y_sq)
     return G_next, R_next, y_sq_next, n_new
 
-class PolynomialChaos(Surrogate):
 
+class PolynomialChaos(Surrogate):
     max_degree: int = static_field(3)
     q_norm: float = static_field(1.0)
-    poly_type: PolyKind | tuple[PolyKind,...] = static_field("hermite")
+    poly_type: PolyKind | tuple[PolyKind, ...] = static_field("hermite")
 
     _coefficients: jax.Array
     _multi_indices: jax.Array
@@ -387,13 +388,13 @@ class PolynomialChaos(Surrogate):
     _n_samples: jax.Array
 
     def __init__(
-            self,
-            input_dim: int,
-            output_dim: int,
-            max_degree: int = 3,
-            q_norm: float = 1.0,
-            poly_type: PolyKind | Sequence[PolyKind] = "hermite",
-        ):
+        self,
+        input_dim: int,
+        output_dim: int,
+        max_degree: int = 3,
+        q_norm: float = 1.0,
+        poly_type: PolyKind | Sequence[PolyKind] = "hermite",
+    ):
 
         if isinstance(poly_type, str):
             poly_tuple = tuple([poly_type] * input_dim)
@@ -407,7 +408,7 @@ class PolynomialChaos(Surrogate):
 
         self.max_degree = max_degree
         self.q_norm = q_norm
-        self.poly_type = poly_tuple  #type: ignore
+        self.poly_type = poly_tuple  # type: ignore
 
         multi_idx_np, slots_np = self._truncate_basis(input_dim, max_degree, q_norm)
         n_basis = multi_idx_np.shape[0]
@@ -538,17 +539,12 @@ class PolynomialChaos(Surrogate):
     def _predict_single(self, z: jax.Array) -> jax.Array:
         return self._eval_basis_single(z) @ self._coefficients
 
-    def predict(
-        self, x: jax.Array, compute_derivatives: bool = False
-    ) -> "SurrogateEvaluation":
+    def predict(self, x: jax.Array, compute_derivatives: bool = False) -> "SurrogateEvaluation":
 
         mean = jax.vmap(self._predict_single)(x)
         derivatives = jax.vmap(jax.jacrev(self._predict_single))(x) if compute_derivatives else None
 
-        return SurrogateEvaluation(
-            mean=mean,
-            derivative=derivatives
-        )
+        return SurrogateEvaluation(mean=mean, derivative=derivatives)
 
     def fit(
         self,
@@ -572,11 +568,7 @@ class PolynomialChaos(Surrogate):
         coeffs = jax.scipy.linalg.cho_solve((L, True), R)
         chol_inv = jax.scipy.linalg.solve_triangular(L, jnp.eye(P, dtype=G.dtype), lower=True)
 
-        mse_biased = (
-            y_sq
-            - 2.0 * jnp.einsum("po,po->o", coeffs, R)
-            + jnp.einsum("po,pq,qo->o", coeffs, G, coeffs)
-        )
+        mse_biased = y_sq - 2.0 * jnp.einsum("po,po->o", coeffs, R) + jnp.einsum("po,pq,qo->o", coeffs, G, coeffs)
         mse = jnp.maximum(mse_biased * (n_seen / jnp.maximum(n_seen - P, 1.0)), 0.0)
 
         return eqx.tree_at(
@@ -731,7 +723,6 @@ class RadialBasisFunction(Surrogate):
 
 
 class SVGPR(Surrogate):
-
     name: str | None = "SVGPR"
     kernel: Kernel
 
@@ -750,19 +741,19 @@ class SVGPR(Surrogate):
     _noise_variance: jax.Array
 
     def __init__(
-            self,
-            key: jax.Array,
-            input_dim: int,
-            output_dim: int,
-            kernel: Kernel,
-            num_inducing: int = 128,
-            initial_inducing_points: Optional[jax.Array] = None,
-            jitter: float = 1e-5,
-            complexity_weight: float = 1.0,
-            scale_mean: Optional[tuple] = None,
-            scale_std: Optional[tuple] = None,
-            name: str | None = "SVGPR",
-        ):
+        self,
+        key: jax.Array,
+        input_dim: int,
+        output_dim: int,
+        kernel: Kernel,
+        num_inducing: int = 128,
+        initial_inducing_points: Optional[jax.Array] = None,
+        jitter: float = 1e-5,
+        complexity_weight: float = 1.0,
+        scale_mean: Optional[tuple] = None,
+        scale_std: Optional[tuple] = None,
+        name: str | None = "SVGPR",
+    ):
 
         self.name = name
         self.input_dim = input_dim
@@ -798,10 +789,12 @@ class SVGPR(Surrogate):
         """Internal forward pass with normalized outputs"""
         K_xz = jax.vmap(lambda z: self.kernel(x, z))(self._inducing_points)
 
-        K_zz = jax.vmap(lambda z1: jax.vmap(lambda z2: self.kernel(z1, z2))(self._inducing_points))(self._inducing_points)
+        K_zz = jax.vmap(lambda z1: jax.vmap(lambda z2: self.kernel(z1, z2))(self._inducing_points))(
+            self._inducing_points
+        )
         diag_scale = jax.lax.stop_gradient(jnp.mean(jnp.diag(K_zz)))
         jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
-        K_zz =  K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
+        K_zz = K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
 
         L = jax.scipy.linalg.cholesky(K_zz, lower=True)
         v = jax.scipy.linalg.solve_triangular(L, K_xz, lower=True)
@@ -811,7 +804,7 @@ class SVGPR(Surrogate):
         k_xx = self.kernel(x, x)
         L_var = self._get_L_var()
 
-        var_ind = jnp.sum((L_var.T @ v)**2)
+        var_ind = jnp.sum((L_var.T @ v) ** 2)
         var = k_xx - jnp.sum(v**2) + var_ind + jnp.exp(self._noise_variance)
 
         return means, var
@@ -820,7 +813,7 @@ class SVGPR(Surrogate):
         norm_means, norm_var = self._predict_normalized(x)
 
         phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self.scale_mean)
-        phys_var = norm_var * (jnp.asarray(self.scale_std)**2)
+        phys_var = norm_var * (jnp.asarray(self.scale_std) ** 2)
 
         return SurrogateEvaluation(mean=phys_means, variance=phys_var)
 
@@ -847,7 +840,7 @@ class SVGPR(Surrogate):
 
             # Compute NLL
             diff = y_train - mu
-            batch_data_fit = 0.5 * jnp.sum(jnp.log(2 * jnp.pi * sigma)) + 0.5 * jnp.sum((diff **2) / sigma)
+            batch_data_fit = 0.5 * jnp.sum(jnp.log(2 * jnp.pi * sigma)) + 0.5 * jnp.sum((diff**2) / sigma)
             data_fit = batch_data_fit * (N / B)
 
             # Compute KL Div (K_zz calc fused with _predict_normalized call via XLA CSE)
@@ -867,15 +860,13 @@ class SVGPR(Surrogate):
             return data_fit + complexity_penalty, {
                 f"{model.name} NLL": batch_data_fit / B,
                 f"{model.name} MAE": jnp.mean(jnp.abs(diff_phys), axis=0),
-                f"{model.name} KL": kl_div
+                f"{model.name} KL": kl_div,
             }
 
         return train_model(self, train_data=data, loss_fn=loss_fn, learning_rate=learning_rate, epochs=epochs, **kwargs)
 
 
-
 class MAPSGPR(Surrogate):
-
     name: str | None = "MAPSGPR"
     kernel: Kernel
 
@@ -893,20 +884,20 @@ class MAPSGPR(Surrogate):
     _noise_variance: jax.Array
 
     def __init__(
-            self,
-            key:jax.Array,
-            input_dim: int,
-            output_dim: int,
-            kernel: Kernel,
-            num_inducing: int = 128,
-            initial_inducing_points: Optional[jax.Array] = None,
-            initial_output_means: Optional[jax.Array] = None,
-            jitter: float = 1e-5,
-            complexity_weight: float = 0.5,
-            scale_mean: Optional[tuple] = None,
-            scale_std: Optional[tuple] = None,
-            name: str | None = "SGPR"
-        ):
+        self,
+        key: jax.Array,
+        input_dim: int,
+        output_dim: int,
+        kernel: Kernel,
+        num_inducing: int = 128,
+        initial_inducing_points: Optional[jax.Array] = None,
+        initial_output_means: Optional[jax.Array] = None,
+        jitter: float = 1e-5,
+        complexity_weight: float = 0.5,
+        scale_mean: Optional[tuple] = None,
+        scale_std: Optional[tuple] = None,
+        name: str | None = "SGPR",
+    ):
 
         self.name = name
         self.input_dim = input_dim
@@ -929,15 +920,16 @@ class MAPSGPR(Surrogate):
         self.scale_mean = tuple(scale_mean) if scale_mean is not None else tuple([0.0] * output_dim)
         self.scale_std = tuple(scale_std) if scale_std is not None else tuple([1.0] * output_dim)
 
-
     def _predict_normalized(self, x):
         """Internal forward pass for the training loss function."""
         K_xz = jax.vmap(lambda z: self.kernel(x, z))(self._inducing_points)
 
-        K_zz = jax.vmap(lambda z1: jax.vmap(lambda z2: self.kernel(z1, z2))(self._inducing_points))(self._inducing_points)
+        K_zz = jax.vmap(lambda z1: jax.vmap(lambda z2: self.kernel(z1, z2))(self._inducing_points))(
+            self._inducing_points
+        )
         diag_scale = jax.lax.stop_gradient(jnp.mean(jnp.diag(K_zz)))
         jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
-        K_zz =  K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
+        K_zz = K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
 
         L = jax.scipy.linalg.cholesky(K_zz, lower=True)
         v = jax.scipy.linalg.solve_triangular(L, K_xz, lower=True)
@@ -1045,7 +1037,10 @@ class MAPSGPR(Surrogate):
 
             diff_phys = diff * sig_scl
 
-            return data_fit + complexity_penalty, {f"{model.name} NLPD": data_fit, f"{model.name} MAE": jnp.mean(jnp.abs(diff_phys), axis=0)}
+            return data_fit + complexity_penalty, {
+                f"{model.name} NLPD": data_fit,
+                f"{model.name} MAE": jnp.mean(jnp.abs(diff_phys), axis=0),
+            }
 
         return train_model(self, train_data=data, loss_fn=loss_fn, learning_rate=learning_rate, epochs=epochs, **kwargs)
 
@@ -1430,14 +1425,14 @@ class FourierNeuralOperator(Surrogate):
     width: int
 
     def __init__(
-            self,
-            key,
-            input_dim: int,
-            output_dim: int,
-            modes: int = 16,
-            width: int = 64,
-            grid: int = 64,
-        ):
+        self,
+        key,
+        input_dim: int,
+        output_dim: int,
+        modes: int = 16,
+        width: int = 64,
+        grid: int = 64,
+    ):
         # Enforce the Nyquist limit: modes cannot exceed half the grid size plus one
         if modes > grid // 2 + 1:
             raise ValueError(f"modes ({modes}) must be <= grid // 2 + 1 ({grid // 2 + 1})")

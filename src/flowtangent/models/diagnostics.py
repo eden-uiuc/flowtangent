@@ -20,6 +20,7 @@ except ImportError:
 
 # --- Helper Classes ---
 
+
 @dataclass
 class ManifoldComplexityReport:
     bin_centers: np.ndarray
@@ -29,9 +30,9 @@ class ManifoldComplexityReport:
     k_neighbors: int
     n_bins: int
 
+
 @dataclass
 class CliffPair:
-
     idx_a: int
     idx_b: int
     z_a: np.ndarray
@@ -42,10 +43,12 @@ class CliffPair:
     delta_y: float
     gradient: float
 
+
 @dataclass
 class CliffReport:
     cliffs: dict[str, list[CliffPair]]
     min_dist: float
+
 
 @dataclass
 class OutputCalibration:
@@ -65,18 +68,21 @@ class OutputCalibration:
     expected_props: np.ndarray | None = None
     observed_props: np.ndarray | None = None
 
+
 @dataclass
 class CalibrationReport:
     outputs: dict[str, OutputCalibration]
     backend: str
 
+
 ErrorMetric = Literal["nrmse", "mae", "rmse", "rel_rmse"]
+
 
 @dataclass
 class BinnedSlice:
-    edges: np.ndarray                     # (n_bins + 1,)
-    centers: np.ndarray                   # (n_bins,) arithmetic or geometric
-    counts: np.ndarray                    # (n_bins,) sample count per bin
+    edges: np.ndarray  # (n_bins + 1,)
+    centers: np.ndarray  # (n_bins,) arithmetic or geometric
+    counts: np.ndarray  # (n_bins,) sample count per bin
     is_log: bool
     metrics: dict[ErrorMetric, np.ndarray]  # metric -> (output_dim, n_bins)
 
@@ -87,7 +93,9 @@ class SlicingReport:
     slices: dict[str, BinnedSlice]
     calibration: CalibrationReport
 
+
 # --- Diagnostic Functions ---
+
 
 def compute_manifold_complexity(
     Z: jax.Array,
@@ -140,9 +148,7 @@ def compute_manifold_complexity(
         y = jnp.asarray(y_raw).ravel()
         gamma_flat = 0.5 * (y[triu_i] - y[triu_j]) ** 2
         gamma_sums = jnp.bincount(safe_idx, weights=gamma_flat * valid_mask, length=num_bins)
-        semivariance[name] = np.asarray(
-            jnp.where(bin_counts > 0, gamma_sums / bin_counts, jnp.nan)
-        )
+        semivariance[name] = np.asarray(jnp.where(bin_counts > 0, gamma_sums / bin_counts, jnp.nan))
 
         local_dy = jnp.abs(y[:, None] - y[nn_indices])
         grads = np.asarray((local_dy / local_dz).ravel())
@@ -157,6 +163,7 @@ def compute_manifold_complexity(
         k_neighbors=k_neighbors,
         n_bins=num_bins,
     )
+
 
 def find_top_cliffs(
     Z: jax.Array,
@@ -228,6 +235,7 @@ def find_top_cliffs(
 
     return CliffReport(cliffs=cliffs_by_target, min_dist=min_dist)
 
+
 def _unpack_eval(preds) -> tuple[jax.Array, jax.Array]:
     """Handle both singular (mean/variance) and plural (means/variances) evaluation fields."""
     mean = getattr(preds, "mean", getattr(preds, "means", None))
@@ -237,6 +245,7 @@ def _unpack_eval(preds) -> tuple[jax.Array, jax.Array]:
     mean_2d = mean[:, None] if mean.ndim == 1 else mean
     var_2d = var[:, None] if var.ndim == 1 else var
     return mean_2d, var_2d
+
 
 def evaluate_calibration(
     preds_or_surrogate,
@@ -295,19 +304,24 @@ def evaluate_calibration(
         z_var = float(np.var(resid / safe_std))
 
         if _HAS_UCT:
-            cal = uct.metrics.get_all_average_calibration(
-                yp, safe_std, yt, num_bins=num_cal_bins, verbose=False
-            )
+            cal = uct.metrics.get_all_average_calibration(yp, safe_std, yt, num_bins=num_cal_bins, verbose=False)
             sharp = uct.metrics.get_all_sharpness_metrics(safe_std, verbose=False)
             scores = uct.metrics.get_all_scoring_rule_metrics(
-                yp[score_idx], safe_std[score_idx], yt[score_idx],
-                resolution=99, scaled=True, verbose=False,
+                yp[score_idx],
+                safe_std[score_idx],
+                yt[score_idx],
+                resolution=99,
+                scaled=True,
+                verbose=False,
             )
             exp_p, obs_p = uct.metrics_calibration.get_proportion_lists_vectorized(
                 yp, safe_std, yt, num_bins=num_cal_bins, prop_type="interval"
             )
             results[name] = OutputCalibration(
-                mae=mae, rmse=rmse, nrmse=nrmse, r2=r2,
+                mae=mae,
+                rmse=rmse,
+                nrmse=nrmse,
+                r2=r2,
                 z_score_variance=z_var,
                 rms_cal=float(cal["rms_cal"]),
                 ma_cal=float(cal["ma_cal"]),
@@ -323,9 +337,7 @@ def evaluate_calibration(
             # Native JAX/NumPy fallback for centered Gaussian intervals
             exp_p = np.linspace(0.0, 1.0, num_cal_bins)
             # Centered interval p corresponds to |z| <= sqrt(2) * erfinv(p)
-            z_crit = np.asarray(
-                jnp.sqrt(2.0) * jax.lax.erf_inv(jnp.clip(exp_p, 0.0, 1.0 - 1e-7))
-            )
+            z_crit = np.asarray(jnp.sqrt(2.0) * jax.lax.erf_inv(jnp.clip(exp_p, 0.0, 1.0 - 1e-7)))
             abs_z = np.abs(resid / safe_std)[:, None]
             obs_p = np.mean(abs_z <= z_crit[None, :], axis=0)
             obs_p[0], obs_p[-1] = 0.0, 1.0
@@ -333,7 +345,10 @@ def evaluate_calibration(
             diff_p = np.abs(exp_p - obs_p)
             nll = float(np.mean(0.5 * np.log(2.0 * np.pi * safe_std**2) + 0.5 * (resid / safe_std) ** 2))
             results[name] = OutputCalibration(
-                mae=mae, rmse=rmse, nrmse=nrmse, r2=r2,
+                mae=mae,
+                rmse=rmse,
+                nrmse=nrmse,
+                r2=r2,
                 z_score_variance=z_var,
                 rms_cal=float(np.sqrt(np.mean(diff_p**2))),
                 ma_cal=float(np.mean(diff_p)),
@@ -348,6 +363,7 @@ def evaluate_calibration(
         outputs=results,
         backend="uncertainty-toolbox" if _HAS_UCT else "native",
     )
+
 
 def evaluate_sliced_errors(
     preds_or_surrogate,
@@ -415,9 +431,7 @@ def evaluate_sliced_errors(
         safe_counts = jnp.where(counts > 0, counts, 1.0)
 
         def _bin_mean(vals_on: jax.Array) -> jax.Array:
-            sums = jax.vmap(
-                lambda row: jnp.bincount(bin_idx, weights=row * in_range_w, length=k_intervals)
-            )(vals_on)
+            sums = jax.vmap(lambda row: jnp.bincount(bin_idx, weights=row * in_range_w, length=k_intervals))(vals_on)
             return jnp.where(counts[None, :] > 0, sums / safe_counts[None, :], jnp.nan)
 
         mae_bins = _bin_mean(abs_err_T)
@@ -426,11 +440,7 @@ def evaluate_sliced_errors(
         rel_rmse_bins = jnp.sqrt(_bin_mean(sq_rel_T))
 
         edges_np = np.asarray(edges)
-        centers_np = (
-            np.sqrt(edges_np[:-1] * edges_np[1:])
-            if is_log
-            else 0.5 * (edges_np[:-1] + edges_np[1:])
-        )
+        centers_np = np.sqrt(edges_np[:-1] * edges_np[1:]) if is_log else 0.5 * (edges_np[:-1] + edges_np[1:])
 
         slices_out[feat_name] = BinnedSlice(
             edges=edges_np,
@@ -447,6 +457,7 @@ def evaluate_sliced_errors(
 
     cal_report = evaluate_calibration(preds, y_2d, target_names=t_names)
     return SlicingReport(target_names=t_names, slices=slices_out, calibration=cal_report)
+
 
 __all__ = [
     "compute_manifold_complexity",

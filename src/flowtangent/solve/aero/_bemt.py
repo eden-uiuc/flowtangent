@@ -16,13 +16,14 @@ import optimistix as optx
 # BEMT Pure Functions
 # ----------------------------------------------------------------------------------------------------------------------
 
+
 def prandtl_loss(
-        r: jax.Array,
-        phi: jax.Array,
-        B: int,
-        R_root: float,
-        R_tip: float,
-    ) -> jax.Array:
+    r: jax.Array,
+    phi: jax.Array,
+    B: int,
+    R_root: float,
+    R_tip: float,
+) -> jax.Array:
     """Computes combined hub and tip loss factors."""
     sin_phi = jnp.clip(jnp.abs(jnp.sin(phi)), 1e-8, None)
 
@@ -35,6 +36,7 @@ def prandtl_loss(
     F_root = (2.0 / jnp.pi) * jnp.arccos(jnp.clip(jnp.exp(-f_root), -1.0, 1.0))
 
     return jnp.clip(F_tip * F_root, 1e-4, 1.0)
+
 
 def element_kinematics(
     phi: jax.Array,
@@ -61,6 +63,7 @@ def element_kinematics(
 
     return a, a_prime, c_n, c_t
 
+
 def element_inflow_angle(
     phi_guess: jax.Array,
     r: jax.Array,
@@ -72,7 +75,7 @@ def element_inflow_angle(
     R_root: float,
     R_tip: float,
     polar_fn: Callable,
-    polar_args: tuple
+    polar_args: tuple,
 ) -> jax.Array:
     """Finds equilibrium inflow angle using Optimistix."""
 
@@ -99,11 +102,12 @@ def element_inflow_angle(
         y0=phi_guess,
         args=args,
         max_steps=50,
-        throw=False
+        throw=False,
     )
 
     # Bound physically realistic inflow angles
-    return jnp.clip(sol.value, 1e-4, jnp.pi/2 - 1e-4)
+    return jnp.clip(sol.value, 1e-4, jnp.pi / 2 - 1e-4)
+
 
 def evaluate_rotor(
     radii: jax.Array,
@@ -129,16 +133,9 @@ def evaluate_rotor(
 
     # 1. Vectorize the solver across the spanwise dimension
     # (radii, chords, twists, phi_guesses) are mapped (0). Constants are None.
-    vmap_inflow = jax.vmap(
-        element_inflow_angle,
-        in_axes=(0, 0, 0, 0, None, None, None, None, None, None, None)
-    )
+    vmap_inflow = jax.vmap(element_inflow_angle, in_axes=(0, 0, 0, 0, None, None, None, None, None, None, None))
 
-    phi = vmap_inflow(
-        phi_guesses, radii, chords, twists,
-        v_inf, omega, B, R_root, R_tip,
-        polar_fn, polar_args
-    )
+    phi = vmap_inflow(phi_guesses, radii, chords, twists, v_inf, omega, B, R_root, R_tip, polar_fn, polar_args)
 
     # 2. Vectorized evaluation of final aerodynamic forces
     def compute_forces(r, chord, twist, phi):
@@ -150,7 +147,7 @@ def evaluate_rotor(
         # Local velocity magnitude squared: W^2 = U_axial^2 + U_tangential^2
         # U_axial = v_inf * (1 + a)
         # U_tangential = omega * r * (1 - a_prime)
-        W_sq = (v_inf * (1.0 + a))**2 + (omega * r * (1.0 - a_prime))**2
+        W_sq = (v_inf * (1.0 + a)) ** 2 + (omega * r * (1.0 - a_prime)) ** 2
 
         # Differential forces per unit span
         dynamic_pressure = 0.5 * rho * W_sq * chord
@@ -168,7 +165,7 @@ def evaluate_rotor(
 
     return thrust, torque, phi
 
+
 # ----------------------------------------------------------------------------------------------------------------------
 # BEMT Process Functions
 # ----------------------------------------------------------------------------------------------------------------------
-

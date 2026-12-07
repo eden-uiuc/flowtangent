@@ -26,6 +26,7 @@ STATIC_DATA = ("AtmosphericBreakpoints",)
 def _is_static_node(node):
     return hasattr(node, "__class__") and node.__class__.__name__ in STATIC_DATA
 
+
 def _unwrap_hint(hint: Any, globalns: dict[str, Any], localns: dict[str, Any]) -> Any:
     if isinstance(hint, str):
         try:
@@ -36,6 +37,7 @@ def _unwrap_hint(hint: Any, globalns: dict[str, Any], localns: dict[str, Any]) -
         hint = hint.__value__
     return hint
 
+
 class StateDataMeta(ModuleMeta):
     """Injects shape-matched empty_array factories before ModuleMeta applies kw_only."""
 
@@ -43,7 +45,7 @@ class StateDataMeta(ModuleMeta):
         annotations = _resolve_class_annotations(namespace)
         mod = sys.modules.get(namespace.get("__module__", ""))
         globalns = getattr(mod, "__dict__", {})
-        type_params = {tp.__name__:tp for tp in namespace.get("__type_params__", ())}
+        type_params = {tp.__name__: tp for tp in namespace.get("__type_params__", ())}
         localns = {**type_params, **namespace}
 
         for key, raw_hint in annotations.items():
@@ -67,16 +69,19 @@ class StateDataMeta(ModuleMeta):
 
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
+
 # Bind state data metaclass only at runtime so Pylance resolves MRO correctly
 if TYPE_CHECKING:
+
     class _StateDataRoot(Module):
         pass
 else:
+
     class _StateDataRoot(Module, metaclass=StateDataMeta):
         pass
 
-class StateData(_StateDataRoot):
 
+class StateData(_StateDataRoot):
     @property
     def substates(self) -> tuple:
         return tuple(

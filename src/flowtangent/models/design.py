@@ -132,7 +132,7 @@ class Requirement(Parameter):
     ) -> RequirementEvaluation:
 
         if not self._is_custom_extractor:
-            val = vals_dict[self.name] #type: ignore
+            val = vals_dict[self.name]  # type: ignore
         else:
             val = self.extract_func(vals_dict)  # type: ignore
 
@@ -243,9 +243,7 @@ class DesignSpace(Module):
                 try:
                     dataset_val = jnp.atleast_1d(sample_row[str(p.name)])
                 except Exception as e:
-                    raise ValueError(
-                            f"Could not resolve Parameter '{p.name}' from dataset: {e}"
-                        )
+                    raise ValueError(f"Could not resolve Parameter '{p.name}' from dataset: {e}")
                 tp = TreePath.cast(p.path)
                 new_p = eqx.tree_at(lambda x: x.path, p, TreePath(tp.path, dataset_val, tp.path_slice, tp.name))
                 initialized_params.append(new_p)
@@ -281,13 +279,13 @@ class DesignSpace(Module):
         object.__setattr__(self, "_unravel", unravel_fn)
 
     def get_dataloaders(
-            self,
-            batch_size: int = 16384,
-            shuffle: bool = True,
-            test_split:Optional[float]=None,
-            split_key:Optional[jax.Array]=None,
-            **kwargs
-        ) -> tuple[DataLoader, Optional[DataLoader]]:
+        self,
+        batch_size: int = 16384,
+        shuffle: bool = True,
+        test_split: Optional[float] = None,
+        split_key: Optional[jax.Array] = None,
+        **kwargs,
+    ) -> tuple[DataLoader, Optional[DataLoader]]:
         """
         Creates an out-of-core Iterable DataLoader that streams [X_batch, Y_batch]
         matrices on the fly, optimized for chunked storage backends.
@@ -295,11 +293,11 @@ class DesignSpace(Module):
 
         if test_split is not None:
             assert split_key is not None, "Creating a test dataloader requires a split_key."
-            train_data, test_data = random_split(self.dataset, [1.0-test_split, test_split], split_key)  #type: ignore
+            train_data, test_data = random_split(self.dataset, [1.0 - test_split, test_split], split_key)  # type: ignore
         else:
             train_data = self.dataset
 
-                # 1. Extract parameter string names
+            # 1. Extract parameter string names
         read_cols = [str(p.name) for p in self.parameters if not p.is_transform]
 
         tf_cols = [p for p in self.parameters if p.is_transform]
@@ -310,7 +308,6 @@ class DesignSpace(Module):
         in_names = [str(p.name) for p in self.inputs]
         out_names = [str(p.name) for p in self.outputs]
 
-
         # 2. Instantiate the standalone Iterable wrapper
         train_ds = StreamingDataset(
             dataset=train_data,
@@ -318,14 +315,14 @@ class DesignSpace(Module):
             out_names=out_names,
             batch_size=batch_size,
             shuffle=shuffle,
-            read_cols=read_cols
+            read_cols=read_cols,
         )
 
         train_dl = DataLoader(
             dataset=train_ds,
-            batch_size=None,  #type: ignore
+            batch_size=None,  # type: ignore
             collate_fn=lambda x: x,
-            **kwargs
+            **kwargs,
         )
 
         if test_split is not None:
@@ -335,14 +332,14 @@ class DesignSpace(Module):
                 out_names=out_names,
                 batch_size=batch_size,
                 shuffle=shuffle,
-                read_cols=read_cols
+                read_cols=read_cols,
             )
 
             test_dl = DataLoader(
                 dataset=test_ds,
-                batch_size=None, #type: ignore
+                batch_size=None,  # type: ignore
                 collate_fn=lambda x: x,
-                **kwargs
+                **kwargs,
             )
         else:
             test_dl = None
@@ -405,7 +402,7 @@ class DesignSpace(Module):
             # Combine physical inputs and predicted outputs into a single dictionary
             full_dict = self.reconstruct(x_in)
             for i, p in enumerate(self.outputs):
-                full_dict[p.name] = preds.mean[i]  #type: ignore
+                full_dict[p.name] = preds.mean[i]  # type: ignore
 
             residuals = {}
             for req in self.requirements:
@@ -417,7 +414,7 @@ class DesignSpace(Module):
         preds = self.evaluate(x)
         full_dict = self.reconstruct(x)
         for i, p in enumerate(self.outputs):
-            full_dict[p.name] = preds.mean[i]  #type: ignore
+            full_dict[p.name] = preds.mean[i]  # type: ignore
 
         jacobians = jax.jacrev(_get_residuals)(x) if compute_derivatives else {}
 
@@ -458,7 +455,7 @@ class DesignSpace(Module):
         # Create a vmap-able function to check feasibility across a batch
         def check_batch_feasible(x_batch_point):
             req_evals = self.evaluate_requirements(x_batch_point)
-            return jnp.all(jnp.array([req_evals[name].met for name in req_names]))  #type: ignore
+            return jnp.all(jnp.array([req_evals[name].met for name in req_names]))  # type: ignore
 
         check_batch_vmap = jax.vmap(check_batch_feasible)
 
@@ -586,7 +583,7 @@ class DesignSpace(Module):
         manifold_stop_fn: Optional[Callable] = None,
         surrogate_stop_fn: Optional[Callable] = None,
         test_split: Optional[float] = 0.0,
-        **dataloader_kwargs
+        **dataloader_kwargs,
     ) -> "DesignSpace":
         """
         Streams the current dataset to fine-tune the models.
@@ -601,7 +598,9 @@ class DesignSpace(Module):
         if surrogate_epochs > 0:
             z_train_dl = LatentDataLoader(train_dl, new_manifold)
             z_test_dl = LatentDataLoader(test_dl, new_manifold)
-            new_surrogate = self.surrogate.fit(z_train_dl, test_data=z_test_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn)
+            new_surrogate = self.surrogate.fit(
+                z_train_dl, test_data=z_test_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn
+            )
         else:
             new_surrogate = self.surrogate
 
@@ -1009,9 +1008,4 @@ class ActiveSpace(DesignSpace):
         return new_space  # type: ignore
 
 
-__all__ = [
-    "Parameter",
-    "Requirement",
-    "DesignSpace",
-    "ActiveSpace"
-]
+__all__ = ["Parameter", "Requirement", "DesignSpace", "ActiveSpace"]

@@ -1068,19 +1068,18 @@ def update_mesh(state: State, system: System, settings: Settings) -> tuple[State
             acc_is_te.append(te_flat)
             acc_wedge.append(wedge_flat)
 
-
         lat = update(
-        system.analysis_data.lattice,
-        (
-            TreePath("panel_vertices", jnp.concatenate(acc_vertices, axis=0)),
-            TreePath("camber_slopes", jnp.concatenate(acc_camber, axis=0)),
-            TreePath("surface_id", jnp.concatenate(acc_surf_id, axis=0)),
-            TreePath("control_surface_id", jnp.concatenate(acc_cs_id, axis=0)),
-            TreePath("is_leading_edge", jnp.concatenate(acc_is_le, axis=0)),
-            TreePath("is_trailing_edge", jnp.concatenate(acc_is_te, axis=0)),
-            TreePath("wedge_angles", jnp.concatenate(acc_wedge, axis=0)),
-        ),
-    )
+            system.analysis_data.lattice,
+            (
+                TreePath("panel_vertices", jnp.concatenate(acc_vertices, axis=0)),
+                TreePath("camber_slopes", jnp.concatenate(acc_camber, axis=0)),
+                TreePath("surface_id", jnp.concatenate(acc_surf_id, axis=0)),
+                TreePath("control_surface_id", jnp.concatenate(acc_cs_id, axis=0)),
+                TreePath("is_leading_edge", jnp.concatenate(acc_is_le, axis=0)),
+                TreePath("is_trailing_edge", jnp.concatenate(acc_is_te, axis=0)),
+                TreePath("wedge_angles", jnp.concatenate(acc_wedge, axis=0)),
+            ),
+        )
 
         updated_system = update(system, TreePath(("analysis_data.lattice"), lat))
 

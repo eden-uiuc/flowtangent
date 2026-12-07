@@ -105,6 +105,7 @@ def numpy_collate(batch: list[Any]) -> Any:
     else:
         raise TypeError(f"numpy_collate cannot handle batch of type {type(elem)}")
 
+
 def _array_in_memory(arr: Any) -> bool:
     """Return True if `arr` is resident in RAM without triggering lazy compute."""
     xr_flag = getattr(arr, "_in_memory", None)
@@ -115,9 +116,12 @@ def _array_in_memory(arr: Any) -> bool:
     if type(arr).__module__.startswith(("dask", "zarr", "h5py")):
         return False
     return isinstance(arr, (np.ndarray, jax.Array)) or hasattr(arr, "__array_interface__")
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # DataLoader
 # ----------------------------------------------------------------------------------------------------------------------
+
 
 class DataLoader(TorchDataLoader):
     """A standalone facade wrapper around PyTorch's `DataLoader`.
@@ -206,7 +210,7 @@ class SlicedDataLoader:
         return len(self.dataloader)
 
 
-def slice_data(data: Any, split_indices: Union[int, Sequence[int]], chunk_idx: int, slice_output:bool=False) -> Any:
+def slice_data(data: Any, split_indices: Union[int, Sequence[int]], chunk_idx: int, slice_output: bool = False) -> Any:
     """Selects a feature chunk from arrays or wraps a loader to slice its batches.
 
     Splits the final feature axis while preserving targets in an `(X, Y)` pair.
@@ -360,20 +364,22 @@ class Dataset(Module):
         new_ds = eqx.tree_at(lambda d: d._virtual_columns, self, new_virtuals)
         return new_ds
 
-    def compute_variable(self, name: str, expr_fn: Callable, chunk_size: int=1000, quiet: bool = False, **compute_kwargs):
+    def compute_variable(
+        self, name: str, expr_fn: Callable, chunk_size: int = 1000, quiet: bool = False, **compute_kwargs
+    ):
         """
         Derives a new variable out-of-core.
         compute_kwargs are passed directly to the backend's ephemeral compute engine.
         """
         # 1. Ask the backend to spin up a temporary compute engine just for this math
-        with self.proxy._compute_engine(chunk_size=chunk_size,**compute_kwargs) as compute_env:
+        with self.proxy._compute_engine(chunk_size=chunk_size, **compute_kwargs) as compute_env:
             # 2. Execute the user's graph
             derived_data = expr_fn(compute_env)
 
             # 3. Force Dask/Polars to evaluate the graph and return a concrete numpy/JAX array
             if hasattr(derived_data, "compute"):
                 concrete_array = jnp.asarray(derived_data.compute())
-            else: # For eager engines
+            else:  # For eager engines
                 concrete_array = jnp.asarray(derived_data)
 
         # 4. Attach to the virtual overlay (which returns a new Dataset PyTree)
@@ -500,7 +506,6 @@ class Dataset(Module):
             base_col = jnp.concatenate([jnp.asarray(base_col), self._appended_data[name]], axis=0)
 
         if self._indices is not None:
-
             # 1. Convert JAX array to standard NumPy array
             idx_np = np.asarray(self._indices)
 
@@ -617,7 +622,8 @@ class StreamingDataset(IterableDataset):
         batch_size (int): The number of rows to slice from disk per read.
         shuffle (bool): Whether to randomize chunk order and rows.
     """
-    _SHUFFLE_BUFFER_BYTES: int = 128 * (1024 ** 2)  # 128 MB CPU buffer budget
+
+    _SHUFFLE_BUFFER_BYTES: int = 128 * (1024**2)  # 128 MB CPU buffer budget
 
     def __init__(
         self,
@@ -626,7 +632,7 @@ class StreamingDataset(IterableDataset):
         out_names: list[str],
         batch_size: int = 16384,
         shuffle: bool = True,
-        read_cols: Optional[list[str]] = None
+        read_cols: Optional[list[str]] = None,
     ):
         super().__init__()
         self.dataset = dataset
@@ -666,9 +672,7 @@ class StreamingDataset(IterableDataset):
             if name not in virtuals and hasattr(proxy, name):
                 col_obj = getattr(proxy, name)
                 col_dims = getattr(col_obj, "dims", None)
-                col_np = np.asarray(
-                    col_obj.values if hasattr(col_obj, "values") else col_obj
-                )
+                col_np = np.asarray(col_obj.values if hasattr(col_obj, "values") else col_obj)
                 cols[name] = (
                     col_np,
                     tuple(col_dims) if col_dims is not None else None,
@@ -705,10 +709,7 @@ class StreamingDataset(IterableDataset):
                     # If the ND bounding slab is compact (e.g. contiguous io_block), read one slab
                     # instead of building a pointwise Dask vindex graph
                     if math.prod(spans) <= max(8 * len(indices[0]), 65536):
-                        slab_isel = {
-                            dim: slice(lo, lo + sp)
-                            for dim, lo, sp in zip(indexed_dims, mins, spans)
-                        }
+                        slab_isel = {dim: slice(lo, lo + sp) for dim, lo, sp in zip(indexed_dims, mins, spans)}
                         slab = lazy_arr.isel(**slab_isel)
                         slab_np = (
                             slab.compute().values
@@ -745,7 +746,7 @@ class StreamingDataset(IterableDataset):
                 return res.values
             return np.asarray(res)
         except Exception:
-            pass # Backend rejected standard fancy indexing
+            pass  # Backend rejected standard fancy indexing
 
         # Bounded memory block fetch (for strict Zarr/HDF5)
         if not isinstance(indices, tuple):
@@ -794,9 +795,7 @@ class StreamingDataset(IterableDataset):
                 if len(base_idx) > 0:
                     col_np, col_dims = mem_columns[name]
                     if idx_map is not None and col_dims is not None:
-                        indexer = tuple(
-                            idx_map[d] if d in idx_map else slice(None) for d in col_dims
-                        )
+                        indexer = tuple(idx_map[d] if d in idx_map else slice(None) for d in col_dims)
                         base_data = col_np[indexer]
                     else:
                         base_data = col_np[base_idx]
@@ -810,17 +809,11 @@ class StreamingDataset(IterableDataset):
                     if idx_map is not None and actual_dims is not None:
                         indexed_dims = tuple(d for d in actual_dims if d in idx_map)
                         actual_indices = tuple(idx_map[d] for d in indexed_dims)
-                        base_data = np.asarray(
-                            self._extract(lazy_arr, actual_indices, indexed_dims)
-                        )
+                        base_data = np.asarray(self._extract(lazy_arr, actual_indices, indexed_dims))
                     else:
                         base_data = np.asarray(self._extract(lazy_arr, base_idx))
 
-            app_data = (
-                np.asarray(appended[name][app_idx])
-                if (len(app_idx) > 0 and name in appended)
-                else None
-            )
+            app_data = np.asarray(appended[name][app_idx]) if (len(app_idx) > 0 and name in appended) else None
 
             if base_data is not None and app_data is not None:
                 raw_dict[name] = np.concatenate([base_data, app_data], axis=0)
@@ -863,9 +856,7 @@ class StreamingDataset(IterableDataset):
                 mem_columns=self._mem_columns,
             )
 
-            epoch_indices = (
-                rng.permutation(base_indices) if self.shuffle else base_indices
-            )
+            epoch_indices = rng.permutation(base_indices) if self.shuffle else base_indices
 
             for start in range(0, len(epoch_indices), self.batch_size):
                 idx_slice = epoch_indices[start : start + self.batch_size]
@@ -1060,6 +1051,7 @@ class ParquetProxy:
         df = pl.scan_parquet(self._file_path)
         yield df
 
+
 class ZarrGroupProxy:
     """Lazy evaluation proxy for chunked arrays within Zarr storage architectures."""
 
@@ -1109,6 +1101,7 @@ class ZarrGroupProxy:
                 arrays[key] = da.from_zarr(obj[key], chunks=chunks)
 
         yield arrays
+
 
 class HDF5GroupProxy:
     """Lazy evaluation proxy for arrays within HDF5 files."""
@@ -1161,6 +1154,7 @@ class HDF5GroupProxy:
                     arrays[key] = da.from_array(group[key], chunks=chunks)
             yield arrays
 
+
 class NetCDFGroupProxy:
     """Lazy evaluation proxy for arrays within NetCDF4 files."""
 
@@ -1205,6 +1199,7 @@ class NetCDFGroupProxy:
                 arrays[key] = da.from_array(grp.variables[key], chunks=chunks)
             yield arrays
 
+
 class XArrayProxy:
     """Lazy evaluation proxy utilizing Xarray for labeled N-dimensional coordinates."""
 
@@ -1227,7 +1222,7 @@ class XArrayProxy:
                 if dim in self.ds.coords:
                     coord_vals = self.ds.coords[dim].values
                     # If the coordinate contains string labels (like 'CL', 'CD', 'Mach')
-                    if coord_vals.dtype.kind in ('U', 'S', 'O'):
+                    if coord_vals.dtype.kind in ("U", "S", "O"):
                         for label in coord_vals:
                             # Map the label to its parent array and dimension
                             # e.g., 'CL' -> ('polar_data', 'polar_var')
@@ -1266,7 +1261,7 @@ class XArrayProxy:
             target_array = self.ds[mapping]
 
         # Use ndim to safely catch ints, np scalars, and 0-D JAX arrays
-        is_scalar = (np.ndim(idx) == 0)
+        is_scalar = np.ndim(idx) == 0
 
         # --- VIRTUAL STACKING SLICE ---
         if hasattr(self, "_virtual_stack") and self._virtual_stack:
@@ -1282,6 +1277,7 @@ class XArrayProxy:
                     else:
                         # Vectorized point-wise extraction for arrays
                         import xarray as xr
+
                         isel_kwargs[dim_name] = xr.DataArray(unraveled_indices[i], dims=["batch"])
 
             val = target_array.isel(**isel_kwargs).values
@@ -1293,6 +1289,7 @@ class XArrayProxy:
                 isel_kwargs = {first_dim: int(np.asarray(idx))}
             else:
                 import xarray as xr
+
                 isel_kwargs = {first_dim: xr.DataArray(idx, dims=["batch"])}
 
             val = target_array.isel(**isel_kwargs).values
@@ -1311,12 +1308,9 @@ class XArrayProxy:
         compute_kwargs = {**self._kwargs, **kwargs}
 
         # 3. Open a fresh Xarray dataset natively mapped to Dask
-        lazy_ds = xr.open_dataset(
-            self._file_path,
-            engine=self._engine,
-            chunks={},
-            **compute_kwargs
-        ).chunk({primary_dim: chunk_size})
+        lazy_ds = xr.open_dataset(self._file_path, engine=self._engine, chunks={}, **compute_kwargs).chunk(
+            {primary_dim: chunk_size}
+        )
 
         try:
             yield lazy_ds
@@ -1343,7 +1337,9 @@ class XArrayProxy:
             for dim in d_arr.dims:
                 if dim in self.ds.coords:
                     coord_vals = self.ds.coords[dim].values
-                    if coord_vals.dtype.kind in ('U', 'S', 'O') and not isinstance(self.ds.indexes.get(dim), pd.MultiIndex):
+                    if coord_vals.dtype.kind in ("U", "S", "O") and not isinstance(
+                        self.ds.indexes.get(dim), pd.MultiIndex
+                    ):
                         for label in coord_vals:
                             self._var_map[str(label)] = (var_name, dim)
 
@@ -1359,9 +1355,11 @@ class XArrayProxy:
 
         return new_proxy
 
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Datasets
 # ----------------------------------------------------------------------------------------------------------------------
+
 
 class ZarrDataset(Dataset):
     """Dataset implementation explicitly targeting `.zarr` directories.
@@ -1635,7 +1633,7 @@ class XArrayDataset(Dataset):
 # ----------------------------------------------------------------------------------------------------------------------
 
 
-def random_split(data: Dataset, lengths:Sequence[int|float], key:jax.Array):
+def random_split(data: Dataset, lengths: Sequence[int | float], key: jax.Array):
 
     data_length = len(data)
     key, subkey = jax.random.split(key)
@@ -1658,6 +1656,7 @@ def random_split(data: Dataset, lengths:Sequence[int|float], key:jax.Array):
         current_offset += length
 
     return split_data
+
 
 __all__ = [
     "Dataset",

@@ -46,6 +46,7 @@ from jax.tree_util import (
 # FLOWTANGENT WRAPPERS
 # -----------------------------------------------------------------------------
 
+
 def _is_static_attr(obj: Any, attr_name: str) -> bool:
     """Return True if `attr_name` on dataclass/eqx.Module `obj` is marked static."""
     if not dataclasses.is_dataclass(obj):
@@ -66,6 +67,7 @@ def _is_static_attr(obj: Any, attr_name: str) -> bool:
                 return False
     return False
 
+
 def _clone_with_attr(container: Any, attr_name: str, value: Any) -> Any:
     """Return a shallow clone of `container` with `attr_name` set to `value`, bypassing __init__."""
     if not hasattr(container, attr_name):
@@ -84,6 +86,7 @@ def _clone_with_attr(container: Any, attr_name: str, value: Any) -> Any:
     cloned = copy.copy(container)
     object.__setattr__(cloned, attr_name, value)
     return cloned
+
 
 def _set_attr_or_item(container: Any, step: Any, value: Any) -> Any:
     """Return a new container with `step` (str attr name or int/slice index) set to `value`."""
@@ -113,12 +116,14 @@ def _set_attr_or_item(container: Any, step: Any, value: Any) -> Any:
 
     raise TypeError(f"Unsupported path step {step!r} on {type(container).__name__}.")
 
+
 def _get_step(container: Any, step: Any) -> Any:
     if isinstance(step, str):
         return getattr(container, step)
     if isinstance(step, (int, np.integer, slice)):
         return container[step]
     raise TypeError(f"Unsupported path step {step!r} on {type(container).__name__}.")
+
 
 def _apply_canonical_static_update(root: Any, actual_path: Any, new_val: Any) -> Any:
     """Rebuild `root` along `actual_path`'s canonical steps to set a static target."""
@@ -150,6 +155,7 @@ def _apply_canonical_static_update(root: Any, actual_path: Any, new_val: Any) ->
 
     return rebuilt
 
+
 def _targets_static(root: Any, actual_path: Any) -> bool:
     """Check whether the leaf referenced by `actual_path` is a static field."""
     steps = getattr(actual_path, "steps", getattr(actual_path, "path", None))
@@ -161,8 +167,9 @@ def _targets_static(root: Any, actual_path: Any) -> bool:
     last = steps[-1]
     return isinstance(last, str) and _is_static_attr(curr, last)
 
+
 @overload
-def update(obj: Any, where_or_updates: Callable, val: Any, update_static:bool, **kwargs) -> Any: ...
+def update(obj: Any, where_or_updates: Callable, val: Any, update_static: bool, **kwargs) -> Any: ...
 
 
 @overload
@@ -170,10 +177,10 @@ def update(obj: Any, where_or_updates: TreePath | tuple | Sequence[TreePath | tu
 
 
 @overload
-def update(obj: Any, where_or_updates: Any, val: Any, update_static:bool=False, **kwargs) -> Any: ...
+def update(obj: Any, where_or_updates: Any, val: Any, update_static: bool = False, **kwargs) -> Any: ...
 
 
-def update(obj, where_or_updates, val=None, update_static = False, **kwargs):
+def update(obj, where_or_updates, val=None, update_static=False, **kwargs):
     """FlowTangent wrapper for `eqx.tree_at` with simplified string/tuple pathing.
 
     Allows updating nested PyTree attributes using standard dot-notation strings,
@@ -275,6 +282,7 @@ def update(obj, where_or_updates, val=None, update_static = False, **kwargs):
 
     where_fn = partial(get_all_parents, input_map=dyn_paths)
     return eqx.tree_at(where_fn, curr_obj, tuple(new_leaves), **kwargs)
+
 
 # -----------------------------------------------------------------------------
 # CORE PYTREE UTILITIES
@@ -386,7 +394,7 @@ class TreePath:
 
     def _snip_lead(self) -> "TreePath":
         """Returns a new TreePath with the first path element removed."""
-        return update(self, lambda p: p.path, self.path[1:])  #type: ignore
+        return update(self, lambda p: p.path, self.path[1:])  # type: ignore
 
     def as_item(self) -> tuple[str, Any]:
         """Returns the path and value as a 2-tuple."""
@@ -430,7 +438,7 @@ def get_actual_path(obj: Any, path: str | tuple | TreePath) -> TreePath:
             actual_keys.append(key)
             current = getattr(current, key)
         else:
-            if isinstance(current, jax.core.Tracer):  #type: ignore
+            if isinstance(current, jax.core.Tracer):  # type: ignore
                 raise RuntimeError(
                     f"Cannot resolve virtual attribute '{key}' on a JAX tracer. "
                     "Virtual paths (via bookkeeping or subcomponent aliases) are "
