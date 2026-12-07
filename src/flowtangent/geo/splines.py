@@ -1,13 +1,13 @@
 import abc
+from functools import cached_property
 
-from .. import Module
-from ..utils.typing import _
-
+import equinox as eqx
 import jax
 import jax.numpy as jnp
 from jax.scipy.special import factorial
-from functools import cached_property
-import equinox as eqx
+
+from .. import Module
+from ..utils.typing import _
 
 
 class _Spline(Module):
