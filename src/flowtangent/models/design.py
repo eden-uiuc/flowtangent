@@ -14,8 +14,8 @@ from jax.scipy.stats import norm
 
 from .. import utils as ftu
 from ..opt import _funcs as opt_funcs
-from ..utils import Module, TreePath, TreePathLike, field, method_field, static_field
-from ..utils.data import DataLoader, Dataset, StreamingDataset, LatentDataLoader, RandomSampler, random_split
+from ..utils import Module, TreePath, TreePathLike, method_field, static_field
+from ..utils.data import DataLoader, Dataset, LatentDataLoader, RandomSampler, StreamingDataset, random_split
 from .manifolds import Manifold
 from .surrogates import Surrogate, SurrogateEvaluation
 
@@ -289,7 +289,7 @@ class DesignSpace(Module):
             **kwargs
         ) -> tuple[DataLoader, Optional[DataLoader]]:
         """
-        Creates an out-of-core Iterable DataLoader that streams [X_batch, Y_batch] 
+        Creates an out-of-core Iterable DataLoader that streams [X_batch, Y_batch]
         matrices on the fly, optimized for chunked storage backends.
         """
 
@@ -301,10 +301,11 @@ class DesignSpace(Module):
 
                 # 1. Extract parameter string names
         read_cols = [str(p.name) for p in self.parameters if not p.is_transform]
-        
+
         tf_cols = [p for p in self.parameters if p.is_transform]
         if len(tf_cols) > 0:
-            for inp in tf_cols: read_cols.extend(inp.transform_sources)
+            for inp in tf_cols:
+                read_cols.extend(inp.transform_sources)
 
         in_names = [str(p.name) for p in self.inputs]
         out_names = [str(p.name) for p in self.outputs]
@@ -345,8 +346,8 @@ class DesignSpace(Module):
             )
         else:
             test_dl = None
-        
-        # 3. Pass to the FT DataLoader facade. 
+
+        # 3. Pass to the FT DataLoader facade.
         # batch_size=None disables PyTorch's native batching, allowing our
         # iterator to yield the pre-stacked matrices directly.
         return (train_dl, test_dl)
@@ -594,13 +595,15 @@ class DesignSpace(Module):
 
         if manifold_epochs > 0:
             new_manifold = self.manifold.fit(train_dl, epochs=manifold_epochs, stop_fn=manifold_stop_fn)
-        else: new_manifold = self.manifold
+        else:
+            new_manifold = self.manifold
 
         if surrogate_epochs > 0:
             z_train_dl = LatentDataLoader(train_dl, new_manifold)
             z_test_dl = LatentDataLoader(test_dl, new_manifold)
             new_surrogate = self.surrogate.fit(z_train_dl, test_data=z_test_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn)
-        else: new_surrogate = self.surrogate
+        else:
+            new_surrogate = self.surrogate
 
         return eqx.tree_at(lambda s: (s.manifold, s.surrogate), self, (new_manifold, new_surrogate))
 

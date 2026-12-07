@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import abc
-from typing import Any, List, Literal, Union, Optional
+from typing import Any, List, Literal, Optional, Union
 
 import equinox as eqx
 import jax
@@ -251,7 +251,7 @@ class ScalingManifold(Manifold):
         self.input_dim = dim
         self.latent_dim = dim
         self.method = method
-        
+
         self.scale_factors = jnp.ones(dim) if not scale_factors else jnp.asarray(scale_factors)
         self.bounds_min = jnp.zeros(dim) if not bounds_min else jnp.asarray(bounds_min)
         self.bounds_max = jnp.ones(dim) if not bounds_max else jnp.asarray(bounds_max)

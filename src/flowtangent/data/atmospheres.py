@@ -20,7 +20,7 @@ from flowtangent.data.planets import Earth, Planet
 
 # FlowTangent imports
 from ..utils import Module, field, static_field
-from ..utils.typing import  ScalarFloat
+from ..utils.typing import ScalarFloat
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Atmospheres

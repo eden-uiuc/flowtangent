@@ -21,7 +21,7 @@ from .core._systems import System, Aircraft  # griffe: no-alias
 from .core._processes import Process, ProcessStep, array_barrier  # griffe: no-alias
 
 if TYPE_CHECKING:
-    
+
 
     # Utility Hoists
     from .utils import (

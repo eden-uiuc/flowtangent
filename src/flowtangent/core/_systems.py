@@ -34,7 +34,7 @@ from ..utils import Module, empty_array, field, static_field
 
 
 class VehicleEnvelope(Module):
-    
+
     ultimate_load_factor: float = 0.0
     limit_load_factor: float = 0.0
 

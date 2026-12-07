@@ -11,7 +11,6 @@
 import jax
 
 # package imports
-
 from flowtangent.core.state_data import StateData
 from flowtangent.data.gases import Air, Gas
 

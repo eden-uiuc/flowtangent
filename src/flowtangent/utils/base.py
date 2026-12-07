@@ -1,8 +1,8 @@
 # src/flowtangent/utils/base.py
 import typing
-import equinox as eqx
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, dataclass_transform, get_origin
 
-from typing import TYPE_CHECKING, TypeVar, ClassVar, Literal, Any, dataclass_transform, get_args, get_origin
+import equinox as eqx
 
 if TYPE_CHECKING:
     from equinox._module._module import _ModuleMeta as _EqxModuleMeta
@@ -10,8 +10,9 @@ else:
     _EqxModuleMeta = type(eqx.Module)
 
 
-import inspect
 import dataclasses
+import inspect
+
 import jax.numpy as jnp
 from beartype import beartype
 from beartype.typing import Callable
@@ -134,7 +135,7 @@ def method_field(
     init: bool = True,
     kw_only: bool = True,
     **kwargs: Any,
-) -> T: 
+) -> T:
     """Alias for fields holding callables or classes without triggering factory evaluation."""
     return field(default, as_func=True, static=True, **kwargs)
 
@@ -201,7 +202,7 @@ class ModuleMeta(_EqxModuleMeta):
 
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
-    def __init__(cls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):
+    def __init__(cls, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):  #noqa: N805
         # Consume `kw_only` here too, since Python passes class kwargs to both __new__ and __init__
         super().__init__(name, bases, namespace, **kwargs)
 

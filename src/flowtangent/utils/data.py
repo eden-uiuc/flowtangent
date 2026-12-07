@@ -1,4 +1,4 @@
-# type: ignore
+# type: ignore, noqa: PD011
 # Dask and other data libraries aren't type hinted an so create nuisance errors.
 # src/flowtangent/utils/data.py
 """FlowTangent data loading and dataset management utilities.
@@ -18,13 +18,12 @@ appends—to support active learning loops without mutating the original source 
 import copy
 import math
 import warnings
-from beartype.typing import Callable
-from contextlib import contextmanager
-from dataclasses import replace, MISSING
-from pathlib import Path
-from typing import Any, Optional, Union, Sequence
 from collections.abc import Sequence
+from contextlib import contextmanager
+from dataclasses import MISSING, replace
 from functools import cached_property
+from pathlib import Path
+from typing import Any, Optional, Union
 
 import dask.array as da
 import equinox as eqx
@@ -33,35 +32,37 @@ import jax
 import jax.numpy as jnp
 import netCDF4 as nc  # noqa: N813
 import numpy as np
-import polars as pl
 import pandas as pd
+import polars as pl
 import pyarrow.csv as pcsv
 import pyarrow.parquet as pq
 import scipy.io as sio
 import torch
 import xarray as xr
 import zarr
+from beartype.typing import Callable
 from torch.utils.data import (
+    BatchSampler,
     ChainDataset,
     ConcatDataset,
     IterableDataset,
-    DataLoader as TorchDataLoader,
+    RandomSampler,
     # Samplers
     Sampler,
-    BatchSampler,
     SequentialSampler,
     StackDataset,
     Subset,
-    RandomSampler,
     SubsetRandomSampler,
     WeightedRandomSampler,
     # Utils
     get_worker_info,
 )
-
+from torch.utils.data import (
+    DataLoader as TorchDataLoader,
+)
 from tqdm.dask import TqdmCallback
 
-from .base import Module, field, static_field
+from .base import Module, static_field
 
 # ----------------------------------------------------------------------------------------------------------------------
 # Helper Functions
@@ -336,7 +337,7 @@ class Dataset(Module):
                 UserWarning,
                 stacklevel=2,
             )
-        
+
         root_len = self._len
 
         if data is None:
@@ -353,7 +354,7 @@ class Dataset(Module):
                     jnp.nan if jnp.issubdtype(data.dtype, jnp.floating) else 0,
                     dtype=data.dtype,
                 )
-                full_data = full_data.at[self._indices].set(data)
+                full_data = full_data.loc[self._indices].set(data)
 
         new_virtuals = {**self._virtual_columns, name: full_data}
         new_ds = eqx.tree_at(lambda d: d._virtual_columns, self, new_virtuals)
@@ -368,7 +369,7 @@ class Dataset(Module):
         with self.proxy._compute_engine(chunk_size=chunk_size,**compute_kwargs) as compute_env:
             # 2. Execute the user's graph
             derived_data = expr_fn(compute_env)
-            
+
             # 3. Force Dask/Polars to evaluate the graph and return a concrete numpy/JAX array
             if hasattr(derived_data, "compute"):
                 concrete_array = jnp.asarray(derived_data.compute())
@@ -499,33 +500,33 @@ class Dataset(Module):
             base_col = jnp.concatenate([jnp.asarray(base_col), self._appended_data[name]], axis=0)
 
         if self._indices is not None:
-            
+
             # 1. Convert JAX array to standard NumPy array
             idx_np = np.asarray(self._indices)
-            
+
             # 2. Handle Xarray DataArrays specifically
             if hasattr(base_col, "values"):
-                arr = base_col.values 
-                
+                arr = base_col.values
+
                 # 3. Handle virtual stacking by unraveling the indices
                 if hasattr(self, "proxy") and getattr(self.proxy, "_virtual_stack", None):
                     stack_dims = self.proxy._virtual_stack
                     dim_sizes = tuple(self.proxy.ds.sizes[d] for d in stack_dims)
-                    
+
                     # Unravel the flat index array into N-D coordinate arrays
                     # e.g., returns (array([0, 1, ...]), array([41, 0, ...]))
                     unraveled = np.unravel_index(idx_np, dim_sizes)
                     idx_map = dict(zip(stack_dims, unraveled))
-                    
+
                     # Slice using ONLY the dimensions this specific variable has!
                     # For panel_data: slices (run, alpha). For foil_name: slices just (run).
                     actual_indices = tuple(idx_map[d] for d in base_col.dims if d in idx_map)
-                    
+
                     return arr[actual_indices]
-                
+
                 # Fallback for standard 1D Datasets
                 return arr[idx_np]
-                
+
             # Fallback for standard NumPy/JAX arrays (e.g., appended active-learning data)
             return base_col[idx_np]
 
@@ -602,7 +603,7 @@ class Dataset(Module):
 
         for tf in self._transforms:
             row = tf(row)
-        
+
         return row
 
 
@@ -617,13 +618,13 @@ class StreamingDataset(IterableDataset):
         shuffle (bool): Whether to randomize chunk order and rows.
     """
     _SHUFFLE_BUFFER_BYTES: int = 128 * (1024 ** 2)  # 128 MB CPU buffer budget
-    
+
     def __init__(
-        self, 
-        dataset, 
-        in_names: list[str], 
-        out_names: list[str], 
-        batch_size: int = 16384, 
+        self,
+        dataset,
+        in_names: list[str],
+        out_names: list[str],
+        batch_size: int = 16384,
         shuffle: bool = True,
         read_cols: Optional[list[str]] = None
     ):
@@ -693,7 +694,7 @@ class StreamingDataset(IterableDataset):
                 if hasattr(res, "values"):
                     return res.values
                 return np.asarray(res)
-            
+
         # Try Xarray Native Selection
         if hasattr(lazy_arr, "isel"):
             if isinstance(indices, tuple) and actual_dims is not None:
@@ -727,7 +728,7 @@ class StreamingDataset(IterableDataset):
             if hasattr(res, "values"):
                 return res.values
             return np.asarray(res)
-            
+
         # Try Dask Native Selection
         if hasattr(lazy_arr, "vindex"):
             res = lazy_arr.vindex[indices]
@@ -745,7 +746,7 @@ class StreamingDataset(IterableDataset):
             return np.asarray(res)
         except Exception:
             pass # Backend rejected standard fancy indexing
-            
+
         # Bounded memory block fetch (for strict Zarr/HDF5)
         if not isinstance(indices, tuple):
             min_idx, max_idx = int(indices.min()), int(indices.max())
@@ -757,7 +758,7 @@ class StreamingDataset(IterableDataset):
             else:
                 block = np.asarray(block)
             return block[indices - min_idx]
-            
+
         raise TypeError(f"Could not extract ND indices from backend array of type {type(lazy_arr)}")
 
     def _read_index_slice(
@@ -772,7 +773,7 @@ class StreamingDataset(IterableDataset):
         virtual_stack: Any,
         mem_columns: Optional[dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]]] = None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        
+
         base_mask = batch_indices < orig_len
         base_idx = batch_indices[base_mask]
         app_idx = batch_indices[~base_mask] - orig_len
@@ -836,11 +837,13 @@ class StreamingDataset(IterableDataset):
         return X_np, Y_np
 
     def __iter__(self):
-         
+
+        rng = np.random.default_rng(seed=42)
+
         proxy = getattr(self.dataset, "proxy", None)
         has_proxy = proxy is not None and getattr(proxy, "_compute_engine", None) is not None
         virtual_stack = getattr(proxy, "_virtual_stack", None) if has_proxy else None
-        
+
         orig_len = getattr(self.dataset, "_len", self.total_rows)
         raw_indices = getattr(self.dataset, "_indices", None)
         base_indices = np.asarray(raw_indices) if raw_indices is not None else np.arange(self.total_rows)
@@ -849,7 +852,7 @@ class StreamingDataset(IterableDataset):
         appended = getattr(self.dataset, "_appended_data", {})
 
         # In Memory Path: Already in RAM -> skip _compute_engine, pre-bind NumPy arrays once
-        if self._dataset_in_memory: 
+        if self._dataset_in_memory:
             read_kw = dict(
                 orig_len=orig_len,
                 virtuals=virtuals,
@@ -861,7 +864,7 @@ class StreamingDataset(IterableDataset):
             )
 
             epoch_indices = (
-                np.random.permutation(base_indices) if self.shuffle else base_indices
+                rng.permutation(base_indices) if self.shuffle else base_indices
             )
 
             for start in range(0, len(epoch_indices), self.batch_size):
@@ -904,7 +907,7 @@ class StreamingDataset(IterableDataset):
 
             sorted_indices = np.sort(base_indices)
             block_starts = np.arange(0, len(sorted_indices), io_block)
-            np.random.shuffle(block_starts)
+            rng.shuffle(block_starts)
             block_ptr = 0
             n_blocks = len(block_starts)
 
@@ -929,7 +932,7 @@ class StreamingDataset(IterableDataset):
 
                     buf_X = np.concatenate(chunks_X, axis=0)
                     buf_Y = np.concatenate(chunks_Y, axis=0)
-                    perm = np.random.permutation(len(buf_X))
+                    perm = rng.permutation(len(buf_X))
                     buf_X, buf_Y = buf_X[perm], buf_Y[perm]
 
                 assert buf_X is not None and buf_Y is not None
@@ -1097,14 +1100,14 @@ class ZarrGroupProxy:
     def _compute_engine(self, chunk_size: int = 1000, **kwargs):
         obj = self._get_zarr_obj()
         arrays = {}
-        
+
         # Build a dictionary of Dask arrays to bypass Xarray metadata requirements
         for key in obj.keys():
             if isinstance(obj[key], zarr.Array):
                 # Chunk along the primary axis (0), leaving trailing dimensions whole
                 chunks = (chunk_size,) + obj[key].shape[1:]
                 arrays[key] = da.from_zarr(obj[key], chunks=chunks)
-                
+
         yield arrays
 
 class HDF5GroupProxy:
@@ -1209,18 +1212,18 @@ class XArrayProxy:
         self._file_path = file_path
         self._engine = engine
         self._kwargs = kwargs
-        
+
         self.ds = xr.open_dataset(file_path, engine=engine, chunks=None, **kwargs)
-        
+
         # Build a routing map to flatten dimension coordinates into tabular variables
         self._var_map = {}
-        
-        for var_name, da in self.ds.data_vars.items():
+
+        for var_name, d_arr in self.ds.data_vars.items():
             # 1. Always expose the top-level macro array itself (e.g., 'polar_data')
             self._var_map[var_name] = var_name
-            
+
             # 2. Inspect dimensions to see if they have string coordinate labels
-            for dim in da.dims:
+            for dim in d_arr.dims:
                 if dim in self.ds.coords:
                     coord_vals = self.ds.coords[dim].values
                     # If the coordinate contains string labels (like 'CL', 'CD', 'Mach')
@@ -1233,17 +1236,17 @@ class XArrayProxy:
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError
-            
+
         if name not in self._var_map:
             raise AttributeError(f"XArrayProxy has no variable or coordinate label '{name}'")
-            
+
         mapping = self._var_map[name]
-        
+
         # If it's a sub-variable mapped to a dimension label, use Xarray's .sel()
         if isinstance(mapping, tuple):
             array_name, dim_name = mapping
             return self.ds[array_name].sel({dim_name: name})
-            
+
         # Otherwise, return the top-level macro array
         return self.ds[mapping]
 
@@ -1253,9 +1256,9 @@ class XArrayProxy:
     def get_row(self, name: str, idx: int | np.ndarray):
         if name not in self._var_map:
             raise AttributeError(f"XArrayProxy has no variable '{name}'")
-            
+
         mapping = self._var_map[name]
-        
+
         if isinstance(mapping, tuple):
             array_name, dim_name = mapping
             target_array = self.ds[array_name].sel({dim_name: name})
@@ -1269,7 +1272,7 @@ class XArrayProxy:
         if hasattr(self, "_virtual_stack") and self._virtual_stack:
             dim_sizes = tuple(self.ds.sizes[d] for d in self._virtual_stack)
             unraveled_indices = np.unravel_index(idx, dim_sizes)
-            
+
             isel_kwargs = {}
             for i, dim_name in enumerate(self._virtual_stack):
                 if dim_name in target_array.dims:
@@ -1280,9 +1283,9 @@ class XArrayProxy:
                         # Vectorized point-wise extraction for arrays
                         import xarray as xr
                         isel_kwargs[dim_name] = xr.DataArray(unraveled_indices[i], dims=["batch"])
-            
+
             val = target_array.isel(**isel_kwargs).values
-            
+
         # --- STANDARD 1D SLICE ---
         else:
             first_dim = list(target_array.dims)[0]
@@ -1291,30 +1294,30 @@ class XArrayProxy:
             else:
                 import xarray as xr
                 isel_kwargs = {first_dim: xr.DataArray(idx, dims=["batch"])}
-                
+
             val = target_array.isel(**isel_kwargs).values
-            
-        if isinstance(val, tuple): 
+
+        if isinstance(val, tuple):
             return np.array(val)
         return val
-    
+
     @contextmanager
     def _compute_engine(self, chunk_size: int = 1000, **kwargs):
         # 1. Grab the primary dimension name dynamically to use as the chunking axis
         first_var = list(self.ds.data_vars.values())[0]
         primary_dim = list(first_var.dims)[0]
-        
+
         # 2. Combine base kwargs with any passed specifically to the compute engine
         compute_kwargs = {**self._kwargs, **kwargs}
-        
+
         # 3. Open a fresh Xarray dataset natively mapped to Dask
         lazy_ds = xr.open_dataset(
-            self._file_path, 
-            engine=self._engine, 
-            chunks={}, 
+            self._file_path,
+            engine=self._engine,
+            chunks={},
             **compute_kwargs
         ).chunk({primary_dim: chunk_size})
-        
+
         try:
             yield lazy_ds
         finally:
@@ -1322,7 +1325,7 @@ class XArrayProxy:
 
     def _build_var_map(self):
         self._var_map = {}
-        
+
         # 1. Map explicit dimensions/coordinates first (e.g., the integer indices)
         for coord_name in self.ds.coords:
             self._var_map[coord_name] = coord_name
@@ -1335,9 +1338,9 @@ class XArrayProxy:
 
         # 3. Map Features last so they win any name collisions
         # If polar_data has a feature named "alpha", it overwrites the integer dimension index.
-        for var_name, da in self.ds.data_vars.items():
+        for var_name, d_arr in self.ds.data_vars.items():
             self._var_map[var_name] = var_name
-            for dim in da.dims:
+            for dim in d_arr.dims:
                 if dim in self.ds.coords:
                     coord_vals = self.ds.coords[dim].values
                     if coord_vals.dtype.kind in ('U', 'S', 'O') and not isinstance(self.ds.indexes.get(dim), pd.MultiIndex):
@@ -1347,13 +1350,13 @@ class XArrayProxy:
     def create_stacked_view(self, stack_dims: list[str]) -> "XArrayProxy":
         """Creates a new proxy with a virtual Cartesian view using index unraveling."""
         new_proxy = copy.copy(self)
-        
+
         # Store the dimensions we are virtually stacking
         new_proxy._virtual_stack = stack_dims
-        
+
         # Calculate the new total length
         new_proxy._stacked_len = math.prod(self.ds.sizes[d] for d in stack_dims)
-        
+
         return new_proxy
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1373,7 +1376,7 @@ class ZarrDataset(Dataset):
 
     def __init__(self, source: str, primary_array: str = ""):
         object.__setattr__(self, "source", source)
-        object.__setattr__(self, proxy, ZarrGroupProxy(source))
+        object.__setattr__(self, "proxy", ZarrGroupProxy(source))
         object.__setattr__(self, "_virtual_columns", {})
 
         root = zarr.open_group(source, mode="r")
@@ -1398,7 +1401,7 @@ class DataFrameDataset(Dataset):
         data_dict = {col: data_arr[:, i] for i, col in enumerate(columns)}
 
         object.__setattr__(self, "source", "dataframe")
-        object.__setattr__(self, proxy, MemoryProxy(data_dict))
+        object.__setattr__(self, "proxy", MemoryProxy(data_dict))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", len(data_arr))
 
@@ -1424,7 +1427,7 @@ class HDF5Dataset(Dataset):
             length = f[primary_key].shape[0]
 
         object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, proxy, HDF5GroupProxy(file_path))
+        object.__setattr__(self, "proxy", HDF5GroupProxy(file_path))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", length)
 
@@ -1442,7 +1445,7 @@ class ParquetDataset(Dataset):
         pf = pq.ParquetFile(file_path)
 
         object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, proxy, ParquetProxy(file_path, pf.schema.names))
+        object.__setattr__(self, "proxy", ParquetProxy(file_path, pf.schema.names))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", pf.metadata.num_rows)
 
@@ -1490,7 +1493,7 @@ class CSVDataset(Dataset):
         data_dict = {col: table.column(col).to_numpy() for col in columns}
 
         object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, proxy, MemoryProxy(data_dict))
+        object.__setattr__(self, "proxy", MemoryProxy(data_dict))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", table.num_rows)
 
@@ -1513,7 +1516,7 @@ class NetCDFDataset(Dataset):
             length = ds.variables[primary_variable].shape[0]
 
         object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, proxy, NetCDFGroupProxy(file_path))
+        object.__setattr__(self, "proxy", NetCDFGroupProxy(file_path))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", length)
 
@@ -1549,14 +1552,14 @@ class MATDataset(Dataset):
         primary_key = primary_key or keys[0]
 
         object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, proxy, MemoryProxy(data_dict))
+        object.__setattr__(self, "proxy", MemoryProxy(data_dict))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", len(data_dict[primary_key]))
 
 
 class XArrayDataset(Dataset):
     """Dataset implementation explicitly targeting datasets with complex dimensional coordinates."""
-    
+
     source: str | Path
     engine: str = static_field("zarr")
 
@@ -1570,11 +1573,11 @@ class XArrayDataset(Dataset):
         first_var = list(self.proxy.ds.data_vars.values())[0]
         first_dim = list(first_var.dims)[0]
         object.__setattr__(self, "_len", self.proxy.ds.sizes[first_dim])
-        
+
     def to_tabular(self, stack_dims: list[str]) -> "XArrayDataset":
         """Transforms an N-dimensional dataset into a flat, tabular view via virtual indexing."""
         stacked_proxy = self.proxy.create_stacked_view(stack_dims)
-        
+
         new_ds = replace(self, proxy=stacked_proxy)
         return eqx.tree_at(lambda d: d._len, new_ds, stacked_proxy._stacked_len)
 
@@ -1583,7 +1586,7 @@ class XArrayDataset(Dataset):
 
         with self.proxy._compute_engine(chunk_size=chunk_size, **compute_kwargs) as lazy_ds:
             global_valid_mask = None
-            
+
             # 1. Identify the axes that define our "rows"
             if hasattr(self.proxy, "_virtual_stack") and self.proxy._virtual_stack:
                 row_dims = self.proxy._virtual_stack
@@ -1598,31 +1601,31 @@ class XArrayDataset(Dataset):
                     real_name = mapping[0] if isinstance(mapping, tuple) else mapping
                 else:
                     real_name = col
-                    
+
                 col_data = lazy_ds[real_name]
-                
+
                 # 3. Reduce over any dimension that ISN'T a row dimension (e.g., panels, vars)
                 reduce_dims = [d for d in col_data.dims if d not in row_dims]
-                
+
                 if reduce_dims:
-                    col_valid = ~col_data.isnull().any(dim=reduce_dims)
+                    col_valid = ~col_data.isna().any(dim=reduce_dims)
                 else:
-                    col_valid = ~col_data.isnull()
-                    
+                    col_valid = ~col_data.isna()
+
                 # Xarray's '&' operator automatically broadcasts mismatched dimensions!
                 # (e.g., if one column only has 'run' and another has 'run' + 'alpha')
                 if global_valid_mask is None:
                     global_valid_mask = col_valid
                 else:
                     global_valid_mask = global_valid_mask & col_valid
-                
+
             # 4. Compute the mask in its original N-Dimensional shape (e.g., [N_run, N_alpha])
             with TqdmCallback(desc="Dropping NaNs from dataset"):
                 concrete_mask = np.asarray(global_valid_mask.compute())
-            
+
         # 5. Flatten the N-D mask! This perfectly mirrors np.unravel_index in get_row()
         flat_mask = concrete_mask.ravel()
-        
+
         valid_indices = jnp.array(np.where(flat_mask)[0])
         return self.filter(valid_indices)
 
@@ -1648,7 +1651,7 @@ def random_split(data: Dataset, lengths:Sequence[int|float], key:jax.Array):
 
     split_data = ()
     current_offset = 0
-    
+
     for length in actual_lengths:
         chunk_idxs = idxs[current_offset : current_offset + length]
         split_data += (data.filter(chunk_idxs),)
@@ -1660,7 +1663,7 @@ __all__ = [
     "Dataset",
     "load_dataset",
     "IterableDataset",
-    "StreamingDataset"
+    "StreamingDataset",
     "ArrayDataset",
     "StackDataset",
     "ConcatDataset",

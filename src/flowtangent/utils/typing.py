@@ -12,7 +12,7 @@ Dimension Glossary:
 """
 
 # ruff: noqa: F722
-from typing import Any, Optional, Union, cast
+from typing import Any, Optional, Union
 
 from jaxtyping import Array, Bool, Float, Int, Shaped
 

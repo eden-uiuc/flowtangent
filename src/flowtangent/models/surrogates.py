@@ -1,21 +1,20 @@
 import abc
-import dataclasses
 import math
-from typing import List, Optional, TypeAlias, Union, Literal, Sequence, Any
-from itertools import product, combinations
+from itertools import combinations, product
+from typing import Any, List, Literal, Optional, Sequence, TypeAlias, Union
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-
 from optax import Schedule
 from tqdm.auto import tqdm
 
 from ..utils import Module, static_field, update
-from ..utils.data import slice_data, DataLoader, LatentDataLoader, SlicedDataLoader
+from ..utils.data import DataLoader, LatentDataLoader, SlicedDataLoader, slice_data
 from .kernels import Kernel
 from .nn import TransformerBlock, train_model
+
 
 # --- Base State and Classes ---
 class SurrogateEvaluation(Module):
@@ -177,7 +176,7 @@ class Surrogate(Module):
         left = self.surrogates if isinstance(self, AdditiveSurrogate) else [self]
         right = other.surrogates if isinstance(other, AdditiveSurrogate) else [other]
         return AdditiveSurrogate(left + right)
-    
+
     def __or__(self, other: "Surrogate") -> "Surrogate":
         if not isinstance(other, Surrogate):
             return NotImplemented
@@ -341,7 +340,7 @@ class AdditiveSurrogate(Surrogate):
             fitted_surrogates.append(s.fit(stage_data, **merged_kw))  # type: ignore
 
         return update(self, "surrogates", fitted_surrogates)
-    
+
 # ==========================================
 # Classical & Statistical Surrogates
 # ==========================================
@@ -362,7 +361,7 @@ def _update_PCE_gram_step(
     psi_b: jax.Array,
     y_b: jax.Array,
 ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-    
+
     b_sz = jnp.asarray(psi_b.shape[0], dtype=G.dtype)
     n_new = n_seen + b_sz
     weight = b_sz / n_new
@@ -375,7 +374,7 @@ def _update_PCE_gram_step(
 class PolynomialChaos(Surrogate):
 
     max_degree: int = static_field(3)
-    q_norm: float = static_field(1.0)   
+    q_norm: float = static_field(1.0)
     poly_type: PolyKind | tuple[PolyKind,...] = static_field("hermite")
 
     _coefficients: jax.Array
@@ -405,7 +404,7 @@ class PolynomialChaos(Surrogate):
 
         self.input_dim = input_dim
         self.output_dim = output_dim
-        
+
         self.max_degree = max_degree
         self.q_norm = q_norm
         self.poly_type = poly_tuple  #type: ignore
@@ -431,7 +430,7 @@ class PolynomialChaos(Surrogate):
         diag_inv_G = jnp.sum(self._gram_chol_inv**2, axis=0)
         eff_n = jnp.maximum(self._n_samples, 1.0)
         return diag_inv_G[:, None] * (self._poly_mse[None, :] / eff_n)
-    
+
     def epistemic_variance(self, x: jax.Array):
         z_2d = x[None, :] if x.ndim == 1 else x
         psi = jax.vmap(self._eval_basis_single)(z_2d)
@@ -557,7 +556,7 @@ class PolynomialChaos(Surrogate):
         ridge: float = 1e-6,
         **kwargs,
     ) -> "PolynomialChaos":
-        
+
         P = self.n_basis
         G = jnp.zeros((P, P))
         R = jnp.zeros((P, self.output_dim))
@@ -781,7 +780,7 @@ class SVGPR(Surrogate):
         else:
             self._inducing_points = jnp.asarray(initial_inducing_points)
             M = self._inducing_points.shape[0]
-            
+
         self._variational_mean = jax.random.normal(k2, (M, output_dim)) * 1e-5
         self._variational_cov = jnp.eye(M) * -5.0
         self._noise_variance = jnp.zeros(output_dim)
@@ -859,18 +858,18 @@ class SVGPR(Surrogate):
             trace_term = jnp.sum(L_var**2)
             mean_term = jnp.sum(model._variational_mean**2)
             log_det_S = 2.0 * jnp.sum(jnp.diag(model._variational_cov))
-            
+
             kl_div = 0.5 * (trace_term + mean_term - M - log_det_S)
 
             complexity_penalty = model.complexity_weight * kl_div
             diff_phys = diff * sig_scl
 
             return data_fit + complexity_penalty, {
-                f"{model.name} NLL": batch_data_fit / B, 
+                f"{model.name} NLL": batch_data_fit / B,
                 f"{model.name} MAE": jnp.mean(jnp.abs(diff_phys), axis=0),
                 f"{model.name} KL": kl_div
             }
-        
+
         return train_model(self, train_data=data, loss_fn=loss_fn, learning_rate=learning_rate, epochs=epochs, **kwargs)
 
 
@@ -882,10 +881,10 @@ class MAPSGPR(Surrogate):
 
     input_dim: int
     output_dim: int
-    
+
     jitter: float = static_field(1e-5)
     complexity_weight: float = static_field(0.5)
-    
+
     scale_mean: Optional[tuple] = static_field(())
     scale_std: Optional[tuple] = static_field(())
 
@@ -908,15 +907,15 @@ class MAPSGPR(Surrogate):
             scale_std: Optional[tuple] = None,
             name: str | None = "SGPR"
         ):
-        
+
         self.name = name
         self.input_dim = input_dim
         self.output_dim = output_dim
-        
+
         self.kernel = kernel
         self.jitter = jitter
         self.complexity_weight = complexity_weight
-        
+
         k1, k2 = jax.random.split(key)
         if not initial_inducing_points:
             self._inducing_points = jax.random.uniform(k1, (num_inducing, input_dim))
@@ -929,7 +928,7 @@ class MAPSGPR(Surrogate):
 
         self.scale_mean = tuple(scale_mean) if scale_mean is not None else tuple([0.0] * output_dim)
         self.scale_std = tuple(scale_std) if scale_std is not None else tuple([1.0] * output_dim)
-        
+
 
     def _predict_normalized(self, x):
         """Internal forward pass for the training loss function."""
@@ -939,26 +938,26 @@ class MAPSGPR(Surrogate):
         diag_scale = jax.lax.stop_gradient(jnp.mean(jnp.diag(K_zz)))
         jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
         K_zz =  K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
-        
+
         L = jax.scipy.linalg.cholesky(K_zz, lower=True)
         v = jax.scipy.linalg.solve_triangular(L, K_xz, lower=True)
 
         m_scaled = jax.scipy.linalg.solve_triangular(L, self._variational_mean, lower=True)
         means = v.T @ m_scaled
-        
+
         k_xx = self.kernel(x, x)
         var = k_xx - jnp.sum(v**2) + jnp.exp(self._noise_variance)
-        
+
         return means, var
 
     def predict(self, x, compute_derivatives=False):
         """External forward pass for active learning and MCMC."""
         norm_means, norm_var = self._predict_normalized(x)
-        
+
         # Inverse transform back to physical units
         phys_means = (norm_means * jnp.asarray(self.scale_std)) + jnp.asarray(self.scale_mean)
         phys_var = norm_var * (jnp.asarray(self.scale_std) ** 2)
-        
+
         return SurrogateEvaluation(mean=phys_means, variance=phys_var)
 
     def fit(
@@ -1024,10 +1023,10 @@ class MAPSGPR(Surrogate):
         N = len(data)
 
         def loss_fn(model, batch):
-            
+
             sig_scl = jnp.asarray(model.scale_std)
             mu_scl = jnp.asarray(model.scale_mean)
-            
+
             x_train, y_train = batch
             y_train = (y_train - mu_scl) / sig_scl
 

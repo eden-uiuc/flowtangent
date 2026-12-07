@@ -1,10 +1,10 @@
+import warnings
 from dataclasses import dataclass
-from typing import Sequence, Literal, Mapping
+from typing import Literal, Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-import warnings
 
 try:
     with warnings.catch_warnings():
@@ -15,7 +15,7 @@ try:
         )
         import uncertainty_toolbox as uct
     _HAS_UCT = True
-except:
+except ImportError:
     _HAS_UCT = False
 
 # --- Helper Classes ---

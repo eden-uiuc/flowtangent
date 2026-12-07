@@ -951,9 +951,6 @@ def update_mesh(state: State, system: System, settings: Settings) -> tuple[State
     acc_is_te = []
     acc_wedge = []
 
-    N_idx = 0
-    S_idx = 0
-
     for wing_idx, wing in enumerate(system.wings):
         interval_data, strip_interval_map = find_intervals(wing)
         vlm_settings = settings.analysis.aerodynamics
@@ -1061,17 +1058,17 @@ def update_mesh(state: State, system: System, settings: Settings) -> tuple[State
         if wing.symmetric:
             flipped_verts = flat_vertices.at[:, :, 1].multiply(-1.0)
             mirrored_verts = flipped_verts[:, jnp.array([3, 2, 1, 0]), :]
-            
+
             acc_vertices.append(mirrored_verts)
             acc_camber.append(camber_flat)
             acc_surf_id.append(surf_id)
             acc_cs_id.append(cs_id_flat)
             # Leading/Trailing edge flags for symmetric half
-            acc_is_le.append(le_flat) 
+            acc_is_le.append(le_flat)
             acc_is_te.append(te_flat)
             acc_wedge.append(wedge_flat)
 
-        
+
         lat = update(
         system.analysis_data.lattice,
         (

@@ -199,7 +199,7 @@ def array_barrier(state: State, system: System, settings: Settings):
     """
 
     def _to_array(leaf, ndim: int = 1):
-        
+
         # Check if it's a raw scalar, a list/tuple of scalars, OR already an array
         is_scalar = isinstance(leaf, (float, int, complex))
         is_iterable = isinstance(leaf, (list, tuple)) and all(isinstance(i, (float, int, complex)) for i in leaf)

@@ -1,5 +1,6 @@
 import os
 
+
 def configure_environment(settings):
     """Configures global JAX and XLA compiler flags at runtime.
 

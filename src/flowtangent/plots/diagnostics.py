@@ -1,14 +1,23 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING, Sequence, Optional
+
+from typing import TYPE_CHECKING, Optional, Sequence
+
 if TYPE_CHECKING:
-    from ..models.diagnostics import ManifoldComplexityReport, CliffReport, CalibrationReport, ErrorMetric, SlicingReport
+    from ..models.diagnostics import (
+        CalibrationReport,
+        CliffReport,
+        ErrorMetric,
+        ManifoldComplexityReport,
+        SlicingReport,
+    )
 
 import math
+
 import numpy as np
 import plotly.io as pio
-
 from plotly import graph_objects as go
 from plotly.subplots import make_subplots
+
 from .themes import marker_set, plasma_dark
 
 # --- Helpers ---
@@ -45,7 +54,7 @@ def manifold_complexity(
 
     if overlay:
         plot_titles = (
-            "Manifold Variogram", 
+            "Manifold Variogram",
             f"Local Lipschitz Gradients (k={report.k_neighbors})"
         )
     else:
@@ -57,9 +66,9 @@ def manifold_complexity(
                 f"{name} — Local Lipschitz Gradients (k={report.k_neighbors})",
             )
         )
-    
+
     fig = make_subplots(
-        rows=n_rows, cols=2, 
+        rows=n_rows, cols=2,
         subplot_titles=plot_titles,
         horizontal_spacing=0.1,
         vertical_spacing=0.12 if n_rows > 1 else 0.0,
@@ -171,10 +180,10 @@ def top_cliffs(
     report: CliffReport,
     target_name: str | None = None,
     feature_names: Sequence[str] | None = None,
-    theme: Optional[go.layout.Template | stre] = None
+    theme: Optional[go.layout.Template | str] = None
 ) -> go.Figure:
     """Plot the steepest cliff pairs: decoded state/geometry (left) + latent step Δz (right)."""
-    
+
     if not report.cliffs:
         raise ValueError("CliffReport is empty.")
 

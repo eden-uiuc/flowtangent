@@ -11,8 +11,8 @@ for inspecting and validating complex PyTree structures prior to JIT compilation
 from __future__ import annotations
 
 import copy
-import os
 import dataclasses
+import os
 from collections import deque
 from dataclasses import dataclass
 from functools import partial

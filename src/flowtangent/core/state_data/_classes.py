@@ -8,14 +8,13 @@
 
 import sys
 from dataclasses import fields
-from typing import Any, Self, Sequence, TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING, Any, Self, Sequence, get_args
 
 # package imports
 import jax
 import jax.numpy as jnp
 
-from ...utils.base import Module, ModuleMeta, _resolve_class_annotations, _is_non_field_hint, empty_array
-
+from ...utils.base import Module, ModuleMeta, _is_non_field_hint, _resolve_class_annotations, empty_array
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Conditions
@@ -77,7 +76,7 @@ else:
         pass
 
 class StateData(_StateDataRoot):
-    
+
     @property
     def substates(self) -> tuple:
         return tuple(

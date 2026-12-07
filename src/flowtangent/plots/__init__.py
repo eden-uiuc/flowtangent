@@ -1,5 +1,5 @@
 from .airfoils import plot_airfoil as airfoil
-from .VORJAX import plot_panels as VORJAX_panels
+from .VORJAX import plot_panels as VORJAX_panels  #noqa: N812
 from . import diagnostics
 from . import themes
 

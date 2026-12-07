@@ -1,20 +1,19 @@
-from typing import Any, TypeAlias, Iterable
+import math
+import os
+import re
+import sys
+import tempfile
+import warnings
 from collections import defaultdict
 from pathlib import Path
+from typing import Iterable, TypeAlias
 
-import warnings
 import equinox as eqx
 import jax
 import jax.numpy as jnp
+import numpy as np
 import optax
 import plotly.graph_objects as go
-import sys
-import os
-import tempfile
-import math
-import numpy as np
-import re
-
 from beartype.typing import Any, Callable, Literal
 from plotly.subplots import make_subplots
 
@@ -32,7 +31,7 @@ class TrainingLogger:
         pass
 
     def iter_batches(
-        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"
+        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"  #noqa: F821
     ) -> Iterable[Any]:
         return data
 
@@ -66,7 +65,7 @@ class TerminalLogger(TrainingLogger):
         self._epoch_bar = self._tqdm(total=epochs, desc="Training", dynamic_ncols=True)
 
     def iter_batches(
-        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"
+        self, data: Iterable[Any], epoch: int, stage: Literal["train", "val"] = "train"  #noqa: F821
     ) -> Iterable[Any]:
         label = "Train" if stage == "train" else "Val"
         desc = "Compiling XLA..." if (epoch == 0 and stage == "train") else f"Epoch {epoch + 1} [{label}]"
@@ -440,7 +439,7 @@ def _build_convergence_figure(history: dict[str, list[Any]]) -> go.Figure:
 
 
 def resolve_logger(
-    mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",
+    mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",  #noqa: F821
     plot_every: int = 1,
     log_every_n_steps: int = 25,
     save_plot_path: str | None = None,
@@ -476,7 +475,7 @@ def resolve_logger(
         return NotebookLogger(plot_every=plot_every, log_every_n_steps=log_every_n_steps)
     return TerminalLogger(log_every_n_steps=log_every_n_steps, save_plot_path=save_plot_path)
 
-# --- Model Training --- 
+# --- Model Training ---
 
 def train_model(
     model: Any,
@@ -489,7 +488,7 @@ def train_model(
     plot_every: int = 1,
     log_every_n_steps: int = 25,
     save_plot_path: str | None = None,
-    logging_mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",
+    logging_mode: Literal["off", "auto", "notebook", "terminal", "ray"] | TrainingLogger = "auto",  #noqa: F821
     stop_fn: Callable[[dict[str, float], Any], bool] | None = None,
     test_data: "_loader | None" = None,
 ) -> Any:

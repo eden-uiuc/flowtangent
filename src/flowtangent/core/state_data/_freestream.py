@@ -98,7 +98,7 @@ class Freestream(StateData):
     mach_number: TimeScalar
     reynolds_number: TimeScalar
 
-    delta_ISA: TimeScalar
+    delta_ISA: TimeScalar  #noqa: N815
     gamma: TimeScalar
     Cp: TimeScalar
     R: TimeScalar

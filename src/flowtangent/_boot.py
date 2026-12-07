@@ -2,10 +2,10 @@
 ## NO 3RD PARTY PACKAGE IMPORTS - SETS UP JAX/EQUINOX FLAGS AND MUST RUN BEFORE OTHER IMPORTS
 
 import contextlib
-import os
-import time
-import sys
 import importlib
+import os
+import sys
+import time
 from typing import Any, Callable
 
 
@@ -115,7 +115,7 @@ def bind_lazy_exports(
             Use `None` for `attr_name` when exporting a submodule itself.
     """
 
-    def __getattr__(name: str) -> Any:
+    def __getattr__(name: str) -> Any: #noqa: N807
         target = exports.get(name)
         if target is None:
             raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
@@ -126,7 +126,7 @@ def bind_lazy_exports(
         module_globals[name] = value  # Cache in module dict so repeat lookups cost 0 ns
         return value
 
-    def __dir__() -> list[str]:
+    def __dir__() -> list[str]:  #noqa: N807
         return sorted(set(module_globals) | set(exports))
 
     return __getattr__, __dir__
