@@ -13,10 +13,6 @@ class Kernel(Module):
     @abc.abstractmethod
     def __call__(self, x1: jax.Array, x2: jax.Array) -> jax.Array:
         pass
-
-    @abc.abstractmethod
-    def diag(self, x: jax.Array) -> jax.Array:
-        pass
     
     @property
     @abc.abstractmethod
@@ -203,24 +199,47 @@ class Matern52Kernel(Kernel):
         self.lengthscales = jnp.zeros(input_dim)
         self.variance = jnp.zeros(1)
 
-    def __call__(self, x1, x2):
-        """2D (N1, D) x (N2, D) -> (N1, N2) Matern-5/2 without a 3D broadcast tensor."""
+    def __call__(self, x1: jax.Array, x2: jax.Array) -> jax.Array:
         inv_ell = jnp.exp(-self.lengthscales)
-        s1 = x1 * inv_ell[None, :]
-        s2 = x2 * inv_ell[None, :]
+
+        # Fast exact path for 1D point pairs (D,) x (D,) -> scalar ()
+        if x1.ndim == 1 and x2.ndim == 1:
+            diff = (x1 - x2) * inv_ell
+            r = jnp.sqrt(jnp.sum(diff**2) + 1e-8)
+            sqrt5_r = jnp.sqrt(5.0) * r
+            return (
+                jnp.exp(self.variance[0])
+                * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2))
+                * jnp.exp(-sqrt5_r)
+            )
+
+        # 2D matrix GEMM path: promotes (D,) -> (1, D) if mixed 1D/2D, then squeezes back
+        x1_1d, x2_1d = (x1.ndim == 1), (x2.ndim == 1)
+        X1 = jnp.atleast_2d(x1)
+        X2 = jnp.atleast_2d(x2)
+
+        shift = jax.lax.stop_gradient(jnp.mean(X2, axis=0, keepdims=True))
+        s1 = (X1 - shift) * inv_ell[None, :]
+        s2 = (X2 - shift) * inv_ell[None, :]
+
         sq_dist = (
             jnp.sum(s1**2, axis=-1)[:, None]
             + jnp.sum(s2**2, axis=-1)[None, :]
-            -2.0 * (s1 @s2.T)
+            - 2.0 * (s1 @ s2.T)
         )
         r = jnp.sqrt(jnp.maximum(sq_dist, 0.0) + 1e-8)
         sqrt5_r = jnp.sqrt(5.0) * r
-        return jnp.exp(self.variance[0]) * (1.0 + sqrt5_r + (5.0 / 3.0) * r**2) * jnp.exp(-sqrt5_r)
+        K = (
+            jnp.exp(self.variance[0])
+            * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2))
+            * jnp.exp(-sqrt5_r)
+        )
 
-    def diag(self, x):
-        """Exact diagonal k(x_i, x_i) for stationary Matern-5/2: shape (N,)."""
-        return jnp.broadcast_to(jnp.exp(self.variance[0]), (x.shape[0],))
-
+        if x1_1d:
+            return K[0, :]
+        if x2_1d:
+            return K[:, 0]
+        return K
 
     @property
     def theta(self):

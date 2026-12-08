@@ -801,31 +801,8 @@ class SVGPR(Surrogate):
         diag = jnp.diag(jnp.exp(jnp.diag(self._variational_cov)))
         return off_diag + diag
 
-    def _predict_normalized_64(self, x):
-        """Internal forward pass with normalized outputs"""
-        K_xz = jax.vmap(lambda z: self.kernel(x, z))(self._inducing_points)
-
-        K_zz = jax.vmap(lambda z1: jax.vmap(lambda z2: self.kernel(z1, z2))(self._inducing_points))(
-            self._inducing_points
-        )
-        diag_scale = jax.lax.stop_gradient(jnp.mean(jnp.diag(K_zz)))
-        jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
-        K_zz = K_zz + jitter_val * jnp.eye(self._inducing_points.shape[0])
-
-        L = jax.scipy.linalg.cholesky(K_zz, lower=True)
-        v = jax.scipy.linalg.solve_triangular(L, K_xz, lower=True)
-
-        means = v.T @ self._variational_mean
-
-        k_xx = self.kernel(x, x)
-        L_var = self._get_L_var()
-
-        var_ind = jnp.sum((L_var.T @ v) ** 2)
-        var = k_xx - jnp.sum(v**2) + var_ind + jnp.exp(self._noise_variance)
-
-        return means, var
-
     def _predict_normalized(self, x):
+        """Mixed-Precision (preserves f64 K_zz for Cholesky calculation) Normalized Prediction"""
         Z = self._inducing_points
         M = Z.shape[0]
 
@@ -850,10 +827,10 @@ class SVGPR(Surrogate):
             LV_32 = jnp.einsum(
                 "qij,ib->qjb", L_var_32, V_32, precision=jax.lax.Precision.HIGHEST
             )
-            var_ind = jnp.sum(LV_32.astype(X.dtype) ** 2, axis=1).T
+            var_ind = jnp.sum(LV_32.astype(x.dtype) ** 2, axis=1).T
 
         v_norm_sq = jnp.sum(V_32.astype(x.dtype) ** 2, axis=0)
-        k_xx = self.kernel.diag(x)
+        k_xx = jnp.broadcast_to(jnp.exp(self.kernel.variance[0]), (x.shape[0],))
         noise_var = jnp.exp(self._noise_variance)
 
         if var_ind.ndim == 2:
@@ -876,10 +853,8 @@ class SVGPR(Surrogate):
         return self.mean_surrogate.predict(x).mean
 
     def predict(self, x, compute_derivatives=False):
-        if x.ndim == 1:
-            mu_norm, var_norm = self._predict_normalized(x)
-        else:
-            mu_norm, var_norm = jax.vmap(self._predict_normalized)(x)
+        mu_norm, var_norm = self._predict_normalized(x)
+
 
         var_norm = var_norm.reshape(mu_norm.shape)
 
@@ -948,7 +923,14 @@ class SVGPR(Surrogate):
 
         return train_model(self, train_data=data, loss_fn=loss_fn, learning_rate=learning_rate, epochs=epochs, **kwargs)
 
-
+    def fit_closed_form(
+            self,
+    ):
+        """
+        Titsias optimal collapsed SVGPR given fixed inducing points and length scales.
+        
+        Solves in one pass over the data, result is an upper bound on SGD fit error.
+        """
 class MAPSGPR(Surrogate):
     name: str | None = "MAPSGPR"
     kernel: Kernel

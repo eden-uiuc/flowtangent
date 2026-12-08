@@ -1,24 +1,44 @@
-import warnings
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Literal, Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
+import jax.scipy.special as jsp
 import numpy as np
+from scipy.interpolate import CubicSpline, make_smoothing_spline
 
 try:
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            category=SyntaxWarning,
-            module=r"uncertainty_toolbox(\..*)?",
-        )
-        import uncertainty_toolbox as uct
+    with np.errstate(all="ignore"):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                category=SyntaxWarning,
+                module=r"uncertainty_toolbox(\..*)?",
+            )
+            import uncertainty_toolbox as uct
     _HAS_UCT = True
 except ImportError:
     _HAS_UCT = False
 
-# --- Helper Classes ---
+ErrorMetric = Literal["nrmse", "mae", "rmse", "rel_rmse"]
+
+
+# --- Helper / Report Classes ---
+
+
+@dataclass
+class SweepC2Metrics:
+    odd_even_mae: float | None
+    odd_even_p50: float | None
+    odd_even_p90: float | None
+    smoothing_mae: dict[float, float]
+    smoothing_med_d2: dict[float, float]
+    smoothing_p95_d2: dict[float, float]
+    n_trajectories: int
 
 
 @dataclass
@@ -29,6 +49,7 @@ class ManifoldComplexityReport:
     lipschitz_p95: dict[str, float]
     k_neighbors: int
     n_bins: int
+    sweep_c2: dict[str, SweepC2Metrics] | None = None
 
 
 @dataclass
@@ -75,9 +96,6 @@ class CalibrationReport:
     backend: str
 
 
-ErrorMetric = Literal["nrmse", "mae", "rmse", "rel_rmse"]
-
-
 @dataclass
 class BinnedSlice:
     edges: np.ndarray  # (n_bins + 1,)
@@ -94,6 +112,97 @@ class SlicingReport:
     calibration: CalibrationReport
 
 
+# --- Internal Sweep C^2 Helper ---
+
+
+def _compute_sweep_c2_for_target(
+    sweep_np: np.ndarray,
+    group_np: np.ndarray,
+    y_np: np.ndarray,
+    lams: Sequence[float],
+    min_pts: int = 12,
+    max_trajectories: int = 2_000,
+) -> SweepC2Metrics:
+    """Along-sweep C^2 odd-from-even spline & smoothing-spline curvature diagnostics."""
+    order_g = np.argsort(group_np, kind="mergesort")
+    g_sorted = group_np[order_g]
+    s_sorted = sweep_np[order_g]
+    y_sorted = y_np[order_g]
+
+    splits = np.flatnonzero(g_sorted[1:] != g_sorted[:-1]) + 1
+    starts = np.concatenate([[0], splits])
+    ends = np.concatenate([splits, [len(y_sorted)]])
+
+    spans = [(int(s), int(e)) for s, e in zip(starts, ends) if (e - s) >= min_pts]
+    if len(spans) > max_trajectories:
+        step = len(spans) // max_trajectories
+        spans = spans[::step][:max_trajectories]
+
+    odd_errs: list[np.ndarray] = []
+    lam_errs: dict[float, list[np.ndarray]] = {float(lam): [] for lam in lams}
+    lam_curvs: dict[float, list[float]] = {float(lam): [] for lam in lams}
+    used_traj = 0
+
+    for s, e in spans:
+        xs = s_sorted[s:e]
+        ys = y_sorted[s:e]
+        t_ord = np.argsort(xs)
+        xs, ys = xs[t_ord], ys[t_ord]
+        xs_u, u_idx = np.unique(np.round(xs, 6), return_index=True)
+        if len(xs_u) < min_pts:
+            continue
+        xs, ys = xs[u_idx], ys[u_idx]
+        used_traj += 1
+
+        # 1. Held-out odd points predicted by C^2 natural cubic spline on even points
+        even_x, even_y = xs[::2], ys[::2]
+        odd_x, odd_y = xs[1::2], ys[1::2]
+        in_bounds = (odd_x > even_x[0]) & (odd_x < even_x[-1])
+        if len(even_x) >= 6 and np.any(in_bounds):
+            cs = CubicSpline(even_x, even_y, bc_type="natural")
+            odd_errs.append(np.abs(odd_y[in_bounds] - cs(odd_x[in_bounds])))
+
+        # 2. Penalized C^2 smoothing spline across lambda values
+        for lam in lams:
+            lam_f = float(lam)
+            sp = make_smoothing_spline(xs, ys, lam=lam_f)
+            lam_errs[lam_f].append(np.abs(ys - sp(xs)))
+            lam_curvs[lam_f].append(float(np.max(np.abs(sp(xs, nu=2)))))
+
+    if odd_errs:
+        oe_cat = np.concatenate(odd_errs)
+        oe_mae = float(np.mean(oe_cat))
+        oe_p50, oe_p90 = [float(v) for v in np.percentile(oe_cat, [50, 90])]
+    else:
+        oe_mae = oe_p50 = oe_p90 = None
+
+    s_mae: dict[float, float] = {}
+    s_med_d2: dict[float, float] = {}
+    s_p95_d2: dict[float, float] = {}
+    for lam in lams:
+        lam_f = float(lam)
+        if lam_errs[lam_f]:
+            err_cat = np.concatenate(lam_errs[lam_f])
+            s_mae[lam_f] = float(np.mean(err_cat))
+            med_c, p95_c = np.percentile(lam_curvs[lam_f], [50, 95])
+            s_med_d2[lam_f] = float(med_c)
+            s_p95_d2[lam_f] = float(p95_c)
+        else:
+            s_mae[lam_f] = np.nan
+            s_med_d2[lam_f] = np.nan
+            s_p95_d2[lam_f] = np.nan
+
+    return SweepC2Metrics(
+        odd_even_mae=oe_mae,
+        odd_even_p50=oe_p50,
+        odd_even_p90=oe_p90,
+        smoothing_mae=s_mae,
+        smoothing_med_d2=s_med_d2,
+        smoothing_p95_d2=s_p95_d2,
+        n_trajectories=used_traj,
+    )
+
+
 # --- Diagnostic Functions ---
 
 
@@ -104,19 +213,24 @@ def compute_manifold_complexity(
     k_neighbors: int = 5,
     max_samples: int = 8192,
     key: jax.Array | None = None,
+    sweep_values: jax.Array | np.ndarray | None = None,
+    sweep_group_ids: jax.Array | np.ndarray | None = None,
+    c2_lambdas: Sequence[float] = (1e-6, 1e-4, 1e-2),
 ) -> ManifoldComplexityReport:
-    """Empirical variogram and k-NN local Lipschitz calculator."""
+    """Empirical variogram, k-NN local Lipschitz, and optional 1D along-sweep C^2 check."""
     Z = jnp.atleast_2d(Z)
     if not isinstance(targets, dict):
         targets = {"target": targets}
+    targets_jax = {name: jnp.asarray(y).ravel() for name, y in targets.items()}
 
-    # Subsample automatically if N exceeds pairwise memory budget
     N = Z.shape[0]
+    sub_idx_np: np.ndarray | None = None
     if N > max_samples:
         rng = jax.random.PRNGKey(0) if key is None else key
         idx = jax.random.choice(rng, N, shape=(max_samples,), replace=False)
+        sub_idx_np = np.asarray(idx)
         Z = Z[idx]
-        targets = {name: jnp.asarray(y)[idx] for name, y in targets.items()}
+        targets_jax = {name: y[idx] for name, y in targets_jax.items()}
         N = max_samples
 
     Z_sq = jnp.sum(Z**2, axis=1)
@@ -130,30 +244,44 @@ def compute_manifold_complexity(
     bins = jnp.linspace(0.0, max_dist, num_bins + 1)
     bin_centers = 0.5 * (bins[1:] + bins[:-1])
 
-    # Vectorized bin assignment via bincount (replaces Python for-loop)
-    bin_idx = jnp.digitize(dists_flat, bins) - 1  # 0 .. num_bins-1 in-range
+    bin_idx = jnp.digitize(dists_flat, bins) - 1
     valid_mask = (bin_idx >= 0) & (bin_idx < num_bins)
     valid_w = valid_mask.astype(dists_flat.dtype)
     safe_idx = jnp.where(valid_mask, bin_idx, 0)
     bin_counts = jnp.bincount(safe_idx, weights=valid_w, length=num_bins)
 
-    # Nearest neighbors computed once in latent space for all target series
     Z_dist_no_self = jnp.where(jnp.eye(N, dtype=bool), jnp.inf, Z_dist)
     nn_indices = jnp.argsort(Z_dist_no_self, axis=1)[:, :k_neighbors]
     row_idx = jnp.arange(N)[:, None]
     local_dz = Z_dist[row_idx, nn_indices]
 
-    semivariance, lip_vals, lip_p95 = {}, {}, {}
-    for name, y_raw in targets.items():
-        y = jnp.asarray(y_raw).ravel()
+    semivariance: dict[str, np.ndarray] = {}
+    lip_vals: dict[str, np.ndarray] = {}
+    lip_p95: dict[str, float] = {}
+
+    for name, y in targets_jax.items():
         gamma_flat = 0.5 * (y[triu_i] - y[triu_j]) ** 2
-        gamma_sums = jnp.bincount(safe_idx, weights=gamma_flat * valid_mask, length=num_bins)
+        gamma_sums = jnp.bincount(safe_idx, weights=gamma_flat * valid_w, length=num_bins)
         semivariance[name] = np.asarray(jnp.where(bin_counts > 0, gamma_sums / bin_counts, jnp.nan))
 
         local_dy = jnp.abs(y[:, None] - y[nn_indices])
         grads = np.asarray((local_dy / local_dz).ravel())
         lip_vals[name] = grads
         lip_p95[name] = float(np.percentile(grads, 95.0))
+
+    sweep_c2: dict[str, SweepC2Metrics] | None = None
+    if sweep_values is not None and sweep_group_ids is not None:
+        s_np = np.asarray(sweep_values, dtype=np.float64).ravel()
+        g_np = np.asarray(sweep_group_ids).ravel()
+        if sub_idx_np is not None:
+            s_np = s_np[sub_idx_np]
+            g_np = g_np[sub_idx_np]
+        sweep_c2 = {
+            name: _compute_sweep_c2_for_target(
+                s_np, g_np, np.asarray(y, dtype=np.float64), c2_lambdas
+            )
+            for name, y in targets_jax.items()
+        }
 
     return ManifoldComplexityReport(
         bin_centers=np.asarray(bin_centers),
@@ -162,6 +290,7 @@ def compute_manifold_complexity(
         lipschitz_p95=lip_p95,
         k_neighbors=k_neighbors,
         n_bins=num_bins,
+        sweep_c2=sweep_c2,
     )
 
 
@@ -194,7 +323,6 @@ def find_top_cliffs(
     dist_sq = z_sq[:, None] + z_sq[None, :] - 2.0 * (Z_sub @ Z_sub.T)
     z_dist = jnp.sqrt(jnp.clip(dist_sq, min=0.0))
 
-    # Upper triangle only, excluding duplicate/coincident coordinates below min_dist
     valid_mask = jnp.triu(z_dist >= min_dist, k=1)
     n_valid = int(jnp.sum(valid_mask))
     if n_valid == 0:
@@ -210,7 +338,6 @@ def find_top_cliffs(
         safe_dist = jnp.where(valid_mask, z_dist, 1.0)
         grads = jnp.where(valid_mask, y_diff_abs / safe_dist, -jnp.inf)
 
-        # Linear-time top-k selection instead of full O(N^2 log N^2) argsort
         top_grads, flat_idx = jax.lax.top_k(grads.ravel(), k_eff)
         rows, cols = jnp.unravel_index(flat_idx, grads.shape)
 
@@ -277,7 +404,6 @@ def evaluate_calibration(
     std_np = np.sqrt(np.maximum(np.asarray(var_2d, dtype=np.float64), 0.0))
     y_np = np.asarray(y_2d, dtype=np.float64)
 
-    # Subsample index for O(N * resolution) quantile scoring rules on large test sets
     rng = np.random.default_rng(0)
     score_idx = (
         rng.choice(n_samples, size=max_scoring_samples, replace=False)
@@ -295,7 +421,6 @@ def evaluate_calibration(
         nrmse = rmse / y_std_global
         r2 = float(1.0 - np.sum(resid**2) / max(np.sum((yt - np.mean(yt)) ** 2), 1e-16))
 
-        # Guard against zero-variance deterministic surrogates
         if not np.any(ys > 1e-12):
             results[name] = OutputCalibration(mae=mae, rmse=rmse, nrmse=nrmse, r2=r2)
             continue
@@ -334,16 +459,16 @@ def evaluate_calibration(
                 observed_props=np.asarray(obs_p),
             )
         else:
-            # Native JAX/NumPy fallback for centered Gaussian intervals
             exp_p = np.linspace(0.0, 1.0, num_cal_bins)
-            # Centered interval p corresponds to |z| <= sqrt(2) * erfinv(p)
-            z_crit = np.asarray(jnp.sqrt(2.0) * jax.lax.erf_inv(jnp.clip(exp_p, 0.0, 1.0 - 1e-7)))
+            z_crit = np.asarray(jnp.sqrt(2.0) * jsp.erfinv(jnp.clip(exp_p, 0.0, 1.0 - 1e-7)))
             abs_z = np.abs(resid / safe_std)[:, None]
             obs_p = np.mean(abs_z <= z_crit[None, :], axis=0)
             obs_p[0], obs_p[-1] = 0.0, 1.0
 
             diff_p = np.abs(exp_p - obs_p)
-            nll = float(np.mean(0.5 * np.log(2.0 * np.pi * safe_std**2) + 0.5 * (resid / safe_std) ** 2))
+            nll = float(
+                np.mean(0.5 * np.log(2.0 * np.pi * safe_std**2) + 0.5 * (resid / safe_std) ** 2)
+            )
             results[name] = OutputCalibration(
                 mae=mae,
                 rmse=rmse,
@@ -395,13 +520,12 @@ def evaluate_sliced_errors(
     if slice_features is None:
         slice_features = {f"x_{j}": x_2d[:, j] for j in range(x_2d.shape[1])}
 
-    # Precompute pointwise error arrays once: shape (O, N)
     resid_T = (mean_2d - y_2d).T
     abs_err_T = jnp.abs(resid_T)
     sq_err_T = resid_T**2
     safe_denom_T = jnp.maximum(jnp.abs(y_2d.T), rel_eps)
     sq_rel_T = (resid_T / safe_denom_T) ** 2
-    y_global_std = jnp.maximum(jnp.std(y_2d, axis=0), 1e-12)[:, None]  # (O, 1)
+    y_global_std = jnp.maximum(jnp.std(y_2d, axis=0), 1e-12)[:, None]
 
     slices_out: dict[str, BinnedSlice] = {}
     for feat_name, f_raw in slice_features.items():
@@ -421,17 +545,18 @@ def evaluate_sliced_errors(
             edges = jnp.linspace(jnp.min(f), jnp.max(f), n_bins + 1)
 
         k_intervals = edges.shape[0] - 1
-        # Closed interval [edges[0], edges[-1]] so exact lower-bound points are never dropped
         in_range = (f >= edges[0]) & (f <= edges[-1])
         in_range_w = in_range.astype(mean_2d.dtype)
         raw_idx = jnp.searchsorted(edges, f, side="right") - 1
         bin_idx = jnp.where(in_range, jnp.clip(raw_idx, 0, k_intervals - 1), 0)
 
-        counts = jnp.bincount(bin_idx, weights=in_range_w, length=k_intervals)  # (K,)
+        counts = jnp.bincount(bin_idx, weights=in_range_w, length=k_intervals)
         safe_counts = jnp.where(counts > 0, counts, 1.0)
 
         def _bin_mean(vals_on: jax.Array) -> jax.Array:
-            sums = jax.vmap(lambda row: jnp.bincount(bin_idx, weights=row * in_range_w, length=k_intervals))(vals_on)
+            sums = jax.vmap(
+                lambda row: jnp.bincount(bin_idx, weights=row * in_range_w, length=k_intervals)
+            )(vals_on)
             return jnp.where(counts[None, :] > 0, sums / safe_counts[None, :], jnp.nan)
 
         mae_bins = _bin_mean(abs_err_T)
@@ -440,7 +565,11 @@ def evaluate_sliced_errors(
         rel_rmse_bins = jnp.sqrt(_bin_mean(sq_rel_T))
 
         edges_np = np.asarray(edges)
-        centers_np = np.sqrt(edges_np[:-1] * edges_np[1:]) if is_log else 0.5 * (edges_np[:-1] + edges_np[1:])
+        centers_np = (
+            np.sqrt(edges_np[:-1] * edges_np[1:])
+            if is_log
+            else 0.5 * (edges_np[:-1] + edges_np[1:])
+        )
 
         slices_out[feat_name] = BinnedSlice(
             edges=edges_np,
@@ -460,6 +589,14 @@ def evaluate_sliced_errors(
 
 
 __all__ = [
+    "SweepC2Metrics",
+    "ManifoldComplexityReport",
+    "CliffPair",
+    "CliffReport",
+    "OutputCalibration",
+    "CalibrationReport",
+    "BinnedSlice",
+    "SlicingReport",
     "compute_manifold_complexity",
     "find_top_cliffs",
     "evaluate_calibration",
