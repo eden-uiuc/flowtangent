@@ -273,14 +273,11 @@ def compute_manifold_complexity(
     if sweep_values is not None and sweep_group_ids is not None:
         s_np = np.asarray(sweep_values, dtype=np.float64).ravel()
         g_np = np.asarray(sweep_group_ids).ravel()
-        if sub_idx_np is not None:
-            s_np = s_np[sub_idx_np]
-            g_np = g_np[sub_idx_np]
         sweep_c2 = {
             name: _compute_sweep_c2_for_target(
-                s_np, g_np, np.asarray(y, dtype=np.float64), c2_lambdas
+                s_np, g_np, np.asarray(y_full, dtype=np.float64).ravel(), c2_lambdas
             )
-            for name, y in targets_jax.items()
+            for name, y_full in targets.items()
         }
 
     return ManifoldComplexityReport(

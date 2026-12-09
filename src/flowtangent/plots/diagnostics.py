@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Optional, Sequence
+
+import numpy as np
+import plotly.io as pio
+from plotly import graph_objects as go
+from plotly.subplots import make_subplots
+
+from .themes import marker_set, plasma_dark
 
 if TYPE_CHECKING:
     from ..models.diagnostics import (
@@ -11,15 +19,6 @@ if TYPE_CHECKING:
         SlicingReport,
     )
 
-import math
-
-import numpy as np
-import plotly.io as pio
-from plotly import graph_objects as go
-from plotly.subplots import make_subplots
-
-from .themes import marker_set, plasma_dark
-
 # --- Helpers ---
 
 _METRIC_LABELS: dict[ErrorMetric, tuple[str, str | None]] = {
@@ -29,58 +28,68 @@ _METRIC_LABELS: dict[ErrorMetric, tuple[str, str | None]] = {
     "rmse": ("Root Mean Squared Error", None),
 }
 
+
+def _resolve_theme(theme: Optional[go.layout.Template | str]) -> go.layout.Template:
+    if theme is None:
+        default_name = pio.templates.default
+        return pio.templates[default_name] if isinstance(default_name, str) else default_name
+    if isinstance(theme, str):
+        return pio.templates[theme] if theme in pio.templates else plasma_dark
+    return theme
+
+
 # --- Diagnostic Plotting ---
 
 
 def manifold_complexity(
-    report: ManifoldComplexityReport, overlay: bool = True, theme: Optional[go.layout.Template | str] = None
-):
-    """
-    Plots empirical variograms and local k-NN Lipschitz histograms from a Manifold Complexity Report.
-    """
-
-    if theme is None:
-        theme = pio.templates.default
-    elif isinstance(theme, str):
-        theme = pio.templates[theme]
+    report: ManifoldComplexityReport,
+    overlay: bool = True,
+    theme: Optional[go.layout.Template | str] = None,
+) -> go.Figure:
+    """Plot empirical variograms, local k-NN Lipschitz histograms, and optional 1D sweep C^2 curves."""
+    resolved_theme = _resolve_theme(theme)
 
     var_names = list(report.semivariance.keys())
     if not var_names:
         raise ValueError("ManifoldComplexityReport contains no target series.")
 
+    has_c2 = report.sweep_c2 is not None and any(
+        m.n_trajectories > 0 for m in report.sweep_c2.values()
+    )
+    n_cols = 3 if has_c2 else 2
     n_series = len(var_names)
     n_rows = 1 if overlay else n_series
 
+    base_titles = ["Manifold Variogram", f"Local Lipschitz Gradients (k={report.k_neighbors})"]
+    if has_c2:
+        base_titles.append("Along-Sweep C² Smoothness & Chatter")
+
     if overlay:
-        plot_titles = ("Manifold Variogram", f"Local Lipschitz Gradients (k={report.k_neighbors})")
+        plot_titles = tuple(base_titles)
     else:
-        plot_titles = tuple(
-            title
-            for name in var_names
-            for title in (
-                f"{name} — Manifold Variogram",
-                f"{name} — Local Lipschitz Gradients (k={report.k_neighbors})",
-            )
-        )
+        plot_titles = tuple(f"{name} — {t}" for name in var_names for t in base_titles)
 
     fig = make_subplots(
         rows=n_rows,
-        cols=2,
+        cols=n_cols,
         subplot_titles=plot_titles,
-        horizontal_spacing=0.1,
+        horizontal_spacing=0.075 if has_c2 else 0.10,
         vertical_spacing=0.12 if n_rows > 1 else 0.0,
     )
 
     shared_clip = max(float(np.percentile(report.lipschitz_values[n], 99.0)) for n in var_names)
     shared_clip = max(shared_clip, 1e-12)
+    font_color = resolved_theme.layout.font.color or "#333333"
+    colorway = resolved_theme.layout.colorway or pio.templates["plotly"].layout.colorway
 
     for idx, name in enumerate(var_names):
         row = 1 if overlay else idx + 1
-        color = theme.layout.colorway[idx % len(theme.layout.colorway)]  # type: ignore
+        color = colorway[idx % len(colorway)]
         symbol = marker_set[idx % len(marker_set)]
 
+        # --- Col 1: Empirical Variogram ---
         gamma = report.semivariance[name]
-        valid_bins = ~np.isnan(gamma)  # type: ignore
+        valid_bins = ~np.isnan(gamma)
 
         fig.add_trace(
             go.Scatter(
@@ -97,14 +106,14 @@ def manifold_complexity(
             col=1,
         )
 
-        # Panel 2: Lipschitz Histogram
+        # --- Col 2: Local Lipschitz Gradient Histogram ---
         raw_lip = report.lipschitz_values[name]
         clip_val = shared_clip if overlay else max(float(np.percentile(raw_lip, 99.0)), 1e-12)
         bin_size = clip_val / report.n_bins
 
         fig.add_trace(
             go.Histogram(
-                x=np.clip(raw_lip, min=0, max=clip_val),
+                x=np.clip(raw_lip, a_min=0.0, a_max=clip_val),
                 xbins=dict(start=0.0, end=clip_val, size=bin_size),
                 name=name,
                 legendgroup=name,
@@ -116,20 +125,19 @@ def manifold_complexity(
             col=2,
         )
 
-        # Add vertical line for the 95th percentile gradient
         p95_lip = report.lipschitz_p95[name]
         y_anchor = 0.96 - (0.12 * (idx % 5)) if (overlay and n_series > 1) else 0.95
         label_prefix = f"{name} P95" if (overlay and n_series > 1) else "95th Pctl"
+        line_c = color if (overlay and n_series > 1) else font_color
 
         fig.add_vline(
             x=p95_lip,
             line_dash="dash",
-            line_color=color if (overlay and n_series > 1) else theme.layout.font.color,
+            line_color=line_c,
             line_width=2,
             row=row,
             col=2,  # type: ignore
         )
-
         fig.add_annotation(
             x=p95_lip,
             y=y_anchor,
@@ -139,41 +147,107 @@ def manifold_complexity(
             showarrow=False,
             xanchor="left",
             xshift=6,
-            font=dict(size=11, color=color if (overlay and n_series > 1) else theme.layout.font.color),
+            font=dict(size=11, color=line_c),
             bgcolor="rgba(255,255,255,0.0)",
         )
 
-        # Formatting
-        for r in range(1, n_rows + 1):
-            fig.update_xaxes(
-                title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>",
-                row=r,
-                col=1,
-            )
-            fig.update_yaxes(title_text="Semivariance", row=r, col=1)
-            fig.update_xaxes(
-                title_text="Local Gradient |Δ<i>y</i>| / ‖Δ<i>Z</i>‖<sub>2</sub>",
-                row=r,
-                col=2,
-            )
-            fig.update_yaxes(title_text="Frequency", row=r, col=2)
+        # --- Col 3: Along-Sweep C^2 Penalized Spline & Odd-Even Floor ---
+        if has_c2 and report.sweep_c2 is not None and name in report.sweep_c2:
+            c2 = report.sweep_c2[name]
+            lams = np.array(sorted(c2.smoothing_mae.keys()), dtype=float)
+            s_maes = np.array([c2.smoothing_mae[k] for k in lams], dtype=float)
+            med_d2 = np.array([c2.smoothing_med_d2[k] for k in lams], dtype=float)
+            p95_d2 = np.array([c2.smoothing_p95_d2[k] for k in lams], dtype=float)
+            custom = np.column_stack([med_d2, p95_d2])
 
-        fig.update_layout(
-            template=theme,
-            barmode="overlay" if overlay else "relative",
-            height=430 * n_rows,
-            width=1050,
-            margin=dict(l=65, r=40, t=70, b=60),
-            legend=dict(
-                orientation="h",
-                yanchor="bottom",
-                y=1.06,
-                xanchor="right",
-                x=1.0,
-                bgcolor="rgba(255,255,255,0.0)",
-            ),
+            fig.add_trace(
+                go.Scatter(
+                    x=lams,
+                    y=s_maes,
+                    mode="markers+lines",
+                    name=f"{name} C² Spline",
+                    legendgroup=name,
+                    showlegend=False,
+                    customdata=custom,
+                    marker=dict(size=7, color=color, symbol=symbol),
+                    line=dict(width=2, color=color),
+                    hovertemplate=(
+                        f"<b>{name}</b> (n={c2.n_trajectories:,} sweeps)<br>"
+                        "λ: %{x:.1e}<br>"
+                        "Smoothing MAE: %{y:.4g}<br>"
+                        "Median |f''|: %{customdata[0]:.3g}<br>"
+                        "95th Pctl |f''|: %{customdata[1]:.3g}<extra></extra>"
+                    ),
+                ),
+                row=row,
+                col=3,
+            )
+
+            if c2.odd_even_mae is not None:
+                oe_label = (
+                    f"{name} Odd-Even: {c2.odd_even_mae:.4g}"
+                    if (overlay and n_series > 1)
+                    else f"Odd-Even Interp MAE: {c2.odd_even_mae:.4g} (p50={c2.odd_even_p50:.4g})"
+                )
+                fig.add_hline(
+                    y=c2.odd_even_mae,
+                    line_dash="dot",
+                    line_color=line_c,
+                    line_width=1.8,
+                    row=row,
+                    col=3,  # type: ignore
+                )
+                fig.add_annotation(
+                    x=0.03,
+                    y=c2.odd_even_mae,
+                    xref=f"{fig.get_subplot(row, 3).xaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
+                    yref=fig.get_subplot(row, 3).yaxis.plotly_name.replace("axis", ""),  # type: ignore
+                    text=oe_label,
+                    showarrow=False,
+                    xanchor="left",
+                    yanchor="bottom",
+                    yshift=3,
+                    font=dict(size=10.5, color=line_c),
+                    bgcolor="rgba(255,255,255,0.0)",
+                )
+
+    for r in range(1, n_rows + 1):
+        fig.update_xaxes(
+            title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>",
+            row=r,
+            col=1,
         )
+        fig.update_yaxes(title_text="Semivariance", row=r, col=1)
+        fig.update_xaxes(
+            title_text="Local Gradient |Δ<i>y</i>| / ‖Δ<i>Z</i>‖<sub>2</sub>",
+            row=r,
+            col=2,
+        )
+        fig.update_yaxes(title_text="Frequency", row=r, col=2)
+        if has_c2:
+            fig.update_xaxes(
+                title_text="C² Roughness Penalty λ",
+                type="log",
+                row=r,
+                col=3,
+            )
+            fig.update_yaxes(title_text="Along-Sweep MAE", row=r, col=3)
 
+    fig.update_layout(
+        template=resolved_theme,
+        barmode="overlay" if overlay else "relative",
+        height=430 * n_rows,
+        width=1480 if has_c2 else 1050,
+        margin=dict(l=65, r=40, t=70, b=60),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.06,
+            xanchor="right",
+            x=1.0,
+            bgcolor="rgba(255,255,255,0.0)",
+        ),
+    )
     return fig
 
 
@@ -183,11 +257,11 @@ def top_cliffs(
     feature_names: Sequence[str] | None = None,
     theme: Optional[go.layout.Template | str] = None,
 ) -> go.Figure:
-    """Plot the steepest cliff pairs: decoded state/geometry (left) + latent step Δz (right)."""
-
+    """Plot the steepest cliff pairs: latent coordinates (left) + signed step Δz (right)."""
     if not report.cliffs:
         raise ValueError("CliffReport is empty.")
 
+    resolved_theme = _resolve_theme(theme)
     t_name = target_name if target_name is not None else next(iter(report.cliffs))
     pairs = report.cliffs[t_name]
     n_rows = len(pairs)
@@ -197,14 +271,13 @@ def top_cliffs(
     dim = pairs[0].z_a.shape[0]
     feat_labels = list(feature_names) if feature_names is not None else [f"z_{j}" for j in range(dim)]
 
-    left_header = "Latent Coordinates"
     subplot_titles = []
     for i, p in enumerate(pairs):
         summary = (
             f"Cliff {i + 1} (rows {p.idx_a} vs {p.idx_b}) — "
             f"|Δ{t_name}|={abs(p.delta_y):.3g}, ‖Δz‖={p.delta_z:.2e}, Slope={p.gradient:.2e}"
         )
-        subplot_titles.extend([f"{left_header}<br><sup>{summary}</sup>", "Signed Latent Step (z_B − z_A)"])
+        subplot_titles.extend([f"Latent Coordinates<br><sup>{summary}</sup>", "Signed Latent Step (z_B − z_A)"])
 
     fig = make_subplots(
         rows=n_rows,
@@ -215,13 +288,12 @@ def top_cliffs(
         vertical_spacing=0.14 if n_rows > 1 else 0.0,
     )
 
-    color_a, color_b, color_step = "#000000", "#D55E00", "#0072B2"
+    color_a = resolved_theme.layout.font.color or "#111111"
+    color_b, color_step = "#D55E00", "#0072B2"
 
     for idx, pair in enumerate(pairs):
         row = idx + 1
         show_leg = idx == 0
-
-        # --- Left Panel: Physical Decoded View OR Latent Coordinate Comparison ---
 
         fig.add_trace(
             go.Scatter(
@@ -253,7 +325,6 @@ def top_cliffs(
         )
         fig.update_yaxes(title_text="Latent Value", row=row, col=1)
 
-        # --- Right Panel: Per-Dimension Latent Shift (z_B - z_A) ---
         dz_vec = pair.z_b - pair.z_a
         fig.add_trace(
             go.Bar(
@@ -262,34 +333,41 @@ def top_cliffs(
                 name="Δz (B − A)",
                 legendgroup="dz",
                 showlegend=show_leg,
-                marker=dict(color=color_step, line=dict(color="black", width=0.6)),
+                marker=dict(color=color_step, line=dict(color=color_a, width=0.6)),
             ),
             row=row,
             col=2,
         )
-        fig.update_yaxes(title_text="Δz", zeroline=True, zerolinecolor="black", row=row, col=2)
+        fig.update_yaxes(title_text="Δz", zeroline=True, zerolinecolor=color_a, row=row, col=2)
 
     fig.update_layout(
-        template=theme if theme is not None else pio.templates.default,
+        template=resolved_theme,
         title=dict(text=f"Top Secant Gradient Cliffs — {t_name}", x=0.5),
         height=330 * n_rows,
         width=1100,
         margin=dict(l=60, r=40, t=90, b=60),
         legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="right", x=1.0),
     )
-
     return fig
 
 
-def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Template | str] = None) -> go.Figure:
+def calibration_curves(
+    report: CalibrationReport, theme: Optional[go.layout.Template | str] = None
+) -> go.Figure:
     """Plot reliability diagrams with shaded miscalibration area for probabilistic outputs."""
     uq_items = [(k, v) for k, v in report.outputs.items() if v.expected_props is not None]
     if not uq_items:
         raise ValueError("No outputs in CalibrationReport contain predictive uncertainty.")
 
+    resolved_theme = _resolve_theme(theme)
+    ref_color = resolved_theme.layout.font.color or "#111111"
+
     n_cols = min(3, len(uq_items))
     n_rows = (len(uq_items) + n_cols - 1) // n_cols
-    titles = [f"{name} (Miscal. Area={m.miscal_area:.3f}, z-Var={m.z_score_variance:.2f})" for name, m in uq_items]
+    titles = [
+        f"{name} (Miscal. Area={m.miscal_area:.3f}, z-Var={m.z_score_variance:.2f})"
+        for name, m in uq_items
+    ]
 
     fig = make_subplots(
         rows=n_rows,
@@ -306,7 +384,7 @@ def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Temp
                 x=[0.0, 1.0],
                 y=[0.0, 1.0],
                 mode="lines",
-                line=dict(color="black", dash="dash", width=1.5),
+                line=dict(color=ref_color, dash="dash", width=1.5),
                 showlegend=False,
                 hoverinfo="skip",
             ),
@@ -329,11 +407,15 @@ def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Temp
         )
         fig.update_xaxes(title_text="Expected Coverage", range=[0, 1], row=r, col=c)
         fig.update_yaxes(
-            title_text="Observed Coverage", range=[0, 1], scaleanchor=f"x{idx + 1 if idx else ''}", row=r, col=c
+            title_text="Observed Coverage",
+            range=[0, 1],
+            scaleanchor=f"x{idx + 1 if idx else ''}",
+            row=r,
+            col=c,
         )
 
     fig.update_layout(
-        template=theme if theme is not None else pio.templates.default,
+        template=resolved_theme,
         title=dict(text="Predictive Interval Calibration", x=0.5),
         height=380 * n_rows,
         width=380 * n_cols,
@@ -362,7 +444,6 @@ def error_heatmaps(
     n_cols = min(max_cols, n_params)
     n_rows = math.ceil(n_params / n_cols)
 
-    # Shared robust color ceiling (98th percentile across non-NaN bins)
     if zmax is None:
         all_vals = np.concatenate([s.metrics[metric].ravel() for s in report.slices.values()])
         finite_vals = all_vals[np.isfinite(all_vals)]
@@ -370,19 +451,17 @@ def error_heatmaps(
 
     cbar_title, tick_fmt = _METRIC_LABELS[metric]
 
-    # Resolve template and sequential colorscale safely
+    resolved_theme = _resolve_theme(theme)
     if theme is None:
-        resolved_theme = pio.templates.default
         colors = colorscale
     else:
-        if isinstance(theme, str):
-            resolved_theme = pio.templates[theme] if theme in pio.templates else plasma_dark
-        else:
-            resolved_theme = theme
         tmpl_cs = getattr(resolved_theme.layout, "colorscale", None)
-        colors = tmpl_cs.sequential if (tmpl_cs is not None and getattr(tmpl_cs, "sequential", None)) else colorscale
+        colors = (
+            tmpl_cs.sequential
+            if (tmpl_cs is not None and getattr(tmpl_cs, "sequential", None))
+            else colorscale
+        )
 
-    # Size rows by display mode and convert a constant pixel gap into subplot fraction
     top_margin, bottom_margin = 70, 50
     row_px = 195 if show_counts else (26 * n_targets + 56)
     gap_px = 46 if n_rows > 1 else 0
@@ -401,11 +480,10 @@ def error_heatmaps(
     for idx, param in enumerate(param_names):
         r, c = (idx // n_cols) + 1, (idx % n_cols) + 1
         sl = report.slices[param]
-        z_mat = sl.metrics[metric]  # (O, K)
+        z_mat = sl.metrics[metric]
         counts = np.asarray(sl.counts)
 
         if show_counts:
-            # Stack O equal-height segments so total bar height == bin sample count
             seg_height = np.where(counts > 0, counts / max(n_targets, 1), 0.0)
             for o_idx, target_name in enumerate(report.target_names):
                 z_row = np.asarray(z_mat[o_idx], dtype=float)
