@@ -854,8 +854,6 @@ class SVGPR(Surrogate):
 
     def predict(self, x, compute_derivatives=False):
         mu_norm, var_norm = self._predict_normalized(x)
-
-
         var_norm = var_norm.reshape(mu_norm.shape)
 
         mu = jnp.asarray(self.scale_mean) + jnp.asarray(self.scale_std) * mu_norm
@@ -925,12 +923,94 @@ class SVGPR(Surrogate):
 
     def fit_closed_form(
             self,
+            data,
+            noise_std_norm: float = 0.20,
     ):
         """
-        Titsias optimal collapsed SVGPR given fixed inducing points and length scales.
-        
-        Solves in one pass over the data, result is an upper bound on SGD fit error.
+        Single-pass streaming Titsias closed-form variational solve for fixed Z and kernel.
+        Returns a new SVGPR instance as a fast accuracy benchmark (do NOT use to warm-start SGD).
         """
+
+        M = self._inducing_points.shape[0]
+        Q = self._variational_mean.shape[1]
+
+        @eqx.filter_jit
+        def _batch_res(xb, yb):
+            yb_2d = yb[:, None] if yb.ndim == 1 else yb
+            if self.mean_surrogate is not None:
+                mu0 = self._eval_mean(xb)
+                mu0_2d = mu0[:, None] if mu0.ndim == 1 else mu0
+                return (yb_2d - mu0_2d).astype(jnp.float64)
+            return yb_2d.astype(jnp.float64)
+
+        # 1. Stream residual moments for static scale_mean / scale_std tuples
+        n_tot = 0
+        res_sum = jnp.zeros((Q,), dtype=jnp.float64)
+        res_sq_sum = jnp.zeros((Q,), dtype=jnp.float64)
+
+        for xb, yb in tqdm(data, desc="Calculating residual stats"):
+            r_b = _batch_res(jnp.asarray(xb), jnp.asarray(yb))
+            n_tot += r_b.shape[0]
+            res_sum = res_sum + jnp.sum(r_b, axis=0)
+            res_sq_sum = res_sq_sum + jnp.sum(r_b**2, axis=0)
+
+        s_mean = res_sum / max(n_tot, 1)
+        s_std = jnp.sqrt(jnp.maximum(res_sq_sum / max(n_tot, 1) - s_mean**2, 1e-12))
+
+        # 2. Pre-factor K_zz once in float64
+        Z = self._inducing_points.astype(jnp.float64)
+        K_zz = self.kernel(Z, Z).astype(jnp.float64)
+        diag_scale = jnp.mean(jnp.diag(K_zz))
+        jitter_val = self.jitter * jnp.maximum(diag_scale, 1e-6)
+        K_zz = K_zz + jitter_val * jnp.eye(M, dtype=jnp.float64)
+        L_zz = jax.scipy.linalg.cholesky(K_zz, lower=True)
+
+        # 3. Stream V_b = L_zz^{-1} K_{z, X_b} to accumulate (M, M) Gram G and (M, Q) rhs
+        @eqx.filter_jit
+        def _accum_step(G_acc, rhs_acc, xb, yb):
+            r_b = _batch_res(xb, yb)
+            y_norm = (r_b - s_mean[None, :]) / s_std[None, :]
+
+            K_zx = self.kernel(Z, xb.astype(jnp.float64)).astype(jnp.float64)
+            V_b = jax.scipy.linalg.solve_triangular(L_zz, K_zx, lower=True)
+
+            return G_acc + (V_b @ V_b.T), rhs_acc + (V_b @ y_norm)
+
+        G = jnp.zeros((M, M), dtype=jnp.float64)
+        rhs = jnp.zeros((M, Q), dtype=jnp.float64)
+        for xb, yb in tqdm(data, desc="Streaming Batches"):
+            G, rhs = _accum_step(G, rhs, jnp.asarray(xb), jnp.asarray(yb))
+
+        # 4. Solve Titsias collapsed posterior: A = I + sigma_n^{-2} G
+        sig2 = max(float(noise_std_norm) ** 2, 1e-8)
+        inv_sig2 = 1.0 / sig2
+        A = jnp.eye(M, dtype=jnp.float64) + inv_sig2 * G
+        L_A = jax.scipy.linalg.cholesky(A, lower=True)
+
+        m_u_star = inv_sig2 * jax.scipy.linalg.cho_solve((L_A, True), rhs)
+
+        # Exact lower-triangular Cholesky factor of A^{-1} -> invert exp() on diagonal for _variational_cov
+        A_inv = jax.scipy.linalg.cho_solve((L_A, True), jnp.eye(M, dtype=jnp.float64))
+        A_inv = 0.5 * (A_inv + A_inv.T) + 1e-12 * jnp.eye(M, dtype=jnp.float64)
+        L_var_star = jax.scipy.linalg.cholesky(A_inv, lower=True)
+        var_cov_param = jnp.tril(L_var_star, k=-1) + jnp.diag(
+            jnp.log(jnp.maximum(jnp.diag(L_var_star), 1e-12))
+        )
+
+        log_noise_var = jnp.full_like(self._noise_variance, jnp.log(sig2))
+
+        return update(
+            self,
+            (
+                ("_variational_mean", m_u_star.astype(self._variational_mean.dtype)),
+                ("_variational_cov", var_cov_param.astype(self._variational_cov.dtype)),
+                ("_noise_variance", log_noise_var),
+                ("scale_mean", tuple(float(v) for v in np.asarray(s_mean).ravel())),
+                ("scale_std", tuple(float(v) for v in np.asarray(s_std).ravel()))
+            ),
+            update_static=True
+        )
+
 class MAPSGPR(Surrogate):
     name: str | None = "MAPSGPR"
     kernel: Kernel
