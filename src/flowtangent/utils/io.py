@@ -114,8 +114,6 @@ def _ft_root() -> Path:
 def serialize_node(obj):
     """Recusively serializes FT Modules by saving only deviations from defaults in FT module registry"""
     if isinstance(obj, (jax.Array, np.ndarray)):
-        if obj.size == 1:
-            return obj.item()
         return {"__type__": "ndarray", "data": obj.tolist()}
 
     elif type(obj).__name__ in FLOWTANGENT_REGISTRY:

@@ -407,9 +407,16 @@ def evaluate_calibration(
         if n_samples > max_scoring_samples
         else slice(None)
     )
-
+    
     results: dict[str, OutputCalibration] = {}
+    ch_prob = getattr(preds, "channel_is_probabilistic", None)
     for i, name in enumerate(names):
+
+        is_det_channel = (ch_prob is not None and not ch_prob[i]) or (not np.any(ys > 1e-12))
+        if is_det_channel:
+            results[name] = OutputCalibration(mae=mae, rmse=rmse, nrmse=nrmse, r2=r2)
+            continue
+
         yp, ys, yt = mean_np[:, i], std_np[:, i], y_np[:, i]
         resid = yp - yt
         mae = float(np.mean(np.abs(resid)))

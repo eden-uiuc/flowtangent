@@ -17,7 +17,13 @@ from .nn import TransformerBlock, train_model
 
 
 # --- Base State and Classes ---
-class SurrogateEvaluation(Module):
+def _sum_optional(*leaves: Any) -> Any:
+    present = [v for v in leaves if v is not None]
+    if not present:
+        return None
+    return sum(present[1:], present[0])
+
+class SurrogateEvaluation(eqx.Module):
     """The universal, strongly-typed return payload for all surrogates."""
 
     mean: jax.Array
@@ -26,15 +32,98 @@ class SurrogateEvaluation(Module):
     samples: Optional[jax.Array] = None
     derivative: Optional[jax.Array] = None
 
+    # Static per-output-channel provenance masks (empty tuple => uniform across all channels)
+    variance_mask: tuple[bool, ...] = eqx.field(static=True, default=())
+    derivative_mask: tuple[bool, ...] = eqx.field(static=True, default=())
+
     @property
     def is_probabilistic(self) -> bool:
         return self.variance is not None or self.samples is not None
 
+    @property
+    def channel_is_probabilistic(self) -> tuple[bool, ...]:
+        """Exact per-channel probabilistic flag distinguishing 0.0 variance from deterministic None."""
+        out_dim = 1 if self.mean.ndim == 1 else self.mean.shape[1]
+        if self.variance_mask:
+            return self.variance_mask
+        return (self.is_probabilistic,) * out_dim
+
+    @property
+    def channel_has_derivative(self) -> tuple[bool, ...]:
+        """Per-channel derivative availability flag."""
+        out_dim = 1 if self.mean.ndim == 1 else self.mean.shape[1]
+        if self.derivative_mask:
+            return self.derivative_mask
+        return (self.derivative is not None,) * out_dim
+
     def __add__(self, other: "SurrogateEvaluation") -> "SurrogateEvaluation":
-        return jax.tree_util.tree_map(
-            _sum_optional,
-            [self, other],
-            is_leaf=lambda v: v is None,
+        if not isinstance(other, SurrogateEvaluation):
+            return NotImplemented
+
+        # 1. Mean: promote (B,) + (B, 1) cleanly if shapes differ in trailing singleton
+        m_self, m_other = self.mean, other.mean
+        if m_self.ndim != m_other.ndim:
+            m_self = m_self[:, None] if m_self.ndim == 1 else m_self
+            m_other = m_other[:, None] if m_other.ndim == 1 else m_other
+        mean = m_self + m_other
+        out_dim = 1 if mean.ndim == 1 else mean.shape[1]
+
+        # 2. Variance & logical-OR provenance mask (deterministic + probabilistic -> probabilistic)
+        variance = _sum_optional(self.variance, other.variance)
+        if variance is None:
+            var_mask: tuple[bool, ...] = ()
+        else:
+            vm_a = self.channel_is_probabilistic
+            vm_b = other.channel_is_probabilistic
+            merged_vm = tuple(a or b for a, b in zip(vm_a, vm_b))
+            var_mask = () if all(merged_vm) else merged_vm
+
+        # 3. Covariance: include diagonal variance contribution if one side only carries variance
+        if self.covariance is None and other.covariance is None:
+            covariance = None
+        else:
+            def _to_cov(ev: "SurrogateEvaluation") -> Optional[jax.Array]:
+                if ev.covariance is not None:
+                    return ev.covariance
+                if ev.variance is not None:
+                    v2d = ev.variance[:, None] if ev.variance.ndim == 1 else ev.variance
+                    return jax.vmap(jnp.diag)(v2d)
+                return None
+
+            covariance = _sum_optional(_to_cov(self), _to_cov(other))
+
+        # 4. Samples: deterministic branch contributes its mean to probabilistic draws!
+        if self.samples is None and other.samples is None:
+            samples = None
+        elif self.samples is not None and other.samples is not None:
+            samples = self.samples + other.samples
+        elif self.samples is not None:
+            m_b = other.mean.reshape(self.samples.shape[1:])
+            samples = self.samples + m_b[None, ...]
+        else:
+            assert other.samples is not None
+            m_a = self.mean.reshape(other.samples.shape[1:])
+            samples = m_a[None, ...] + other.samples
+
+        # 5. Derivative & logical-AND provenance mask ((f + g)' requires BOTH f' and g'!)
+        if self.derivative is None or other.derivative is None:
+            derivative = None
+            deriv_mask: tuple[bool, ...] = ()
+        else:
+            derivative = self.derivative + other.derivative
+            dm_a = self.channel_has_derivative
+            dm_b = other.channel_has_derivative
+            merged_dm = tuple(a and b for a, b in zip(dm_a, dm_b))
+            deriv_mask = () if all(merged_dm) else merged_dm
+
+        return SurrogateEvaluation(
+            mean=mean,
+            variance=variance,
+            covariance=covariance,
+            samples=samples,
+            derivative=derivative,
+            variance_mask=var_mask,
+            derivative_mask=deriv_mask,
         )
 
 
@@ -205,32 +294,141 @@ class CompositeSurrogate(Surrogate):
     input_dim: int
     output_dim: int
 
-    _input_splits: tuple[int, ...] = static_field(())
     _output_splits: tuple[int, ...] = static_field(())
+    target_names: tuple[str, ...] = static_field(())
 
-    def __init__(self, surrogates: list[Surrogate], **kwargs):
-        self.surrogates = surrogates
-        self.input_dim = surrogates[0].input_dim
+    def __init__(
+        self,
+        surrogates: list[Surrogate],
+        target_names: Sequence[str] | None = None,
+        **kwargs,
+    ):
+        if not surrogates:
+            raise ValueError("CompositeSurrogate requires at least one sub-surrogate.")
+        in_dim = surrogates[0].input_dim
+        if any(s.input_dim != in_dim for s in surrogates):
+            raise ValueError("All sub-surrogates in CompositeSurrogate must share input_dim.")
+
+        self.surrogates = list(surrogates)
+        self.input_dim = in_dim
         self.output_dim = sum(s.output_dim for s in surrogates)
 
-        in_sizes = [s.input_dim for s in surrogates[:-1]]
-        self._input_splits = tuple(jnp.cumsum(jnp.array(in_sizes)).tolist())
-
         out_sizes = [s.output_dim for s in surrogates[:-1]]
-        self._output_splits = tuple(jnp.cumsum(jnp.array(out_sizes)).tolist())
-
-        super().__init__(**kwargs)
+        self._output_splits = tuple(int(v) for v in np.cumsum(out_sizes))
+        self.target_names = (
+            tuple(target_names)
+            if target_names is not None
+            else tuple(f"y_{i}" for i in range(self.output_dim))
+        )
+        super().__init__(input_dim=self.input_dim, output_dim=self.output_dim, **kwargs)
 
     def predict(self, x: jax.Array, compute_derivatives: bool = False) -> SurrogateEvaluation:
-        y_parts = [s.predict(x, compute_derivatives=compute_derivatives) for s in self.surrogates]
-        return jax.tree_util.tree_map(lambda *a: jnp.concatenate(a, axis=-1), *y_parts)
+        x_2d = jnp.atleast_2d(x)
+        B, D = x_2d.shape
+        evals = [s.predict(x_2d, compute_derivatives=compute_derivatives) for s in self.surrogates]
+        out_dims = [s.output_dim for s in self.surrogates]
+        dtype = evals[0].mean.dtype
+
+        def _as_2d(arr: jax.Array, o_dim: int) -> jax.Array:
+            return arr.reshape(B, o_dim) if arr.ndim == 1 else arr
+
+        # 1. Mean (always present): (B, O_total)
+        mean = jnp.concatenate([_as_2d(ev.mean, o) for ev, o in zip(evals, out_dims)], axis=1)
+
+        # 2. Variance: None if all deterministic, else 0.0-padded + exact static variance_mask
+        if all(ev.variance is None for ev in evals):
+            variance = None
+            var_mask: tuple[bool, ...] = ()
+        else:
+            var_parts = []
+            mask_bits: list[bool] = []
+            for ev, o in zip(evals, out_dims):
+                if ev.variance is None:
+                    var_parts.append(jnp.zeros((B, o), dtype=dtype))
+                    mask_bits.extend([False] * o)
+                else:
+                    var_parts.append(_as_2d(ev.variance, o))
+                    mask_bits.extend(ev.channel_is_probabilistic)
+            variance = jnp.concatenate(var_parts, axis=1)
+            var_mask = tuple(mask_bits)
+
+        # 3. Covariance: None if all None, else block-diagonal (B, O_total, O_total)
+        #    (Falls back to diag(ev.variance) for probabilistic sub-models that omit full covariance)
+        if all(ev.covariance is None for ev in evals):
+            covariance = None
+        else:
+            O_tot = sum(out_dims)
+            covariance = jnp.zeros((B, O_tot, O_tot), dtype=dtype)
+            offset = 0
+            for ev, o in zip(evals, out_dims):
+                if ev.covariance is not None:
+                    block = ev.covariance.reshape(B, o, o)
+                    covariance = covariance.at[:, offset : offset + o, offset : offset + o].set(block)
+                elif ev.variance is not None:
+                    v_block = _as_2d(ev.variance, o)
+                    diag_block = jax.vmap(jnp.diag)(v_block)
+                    covariance = covariance.at[:, offset : offset + o, offset : offset + o].set(diag_block)
+                offset += o
+
+        # 4. Samples: None if all None; broadcast deterministic channels as constant mean across S draws
+        if all(ev.samples is None for ev in evals):
+            samples = None
+        else:
+            first_s = next(ev.samples for ev in evals if ev.samples is not None)
+            # Supports (S, B, O_i) leading-sample convention
+            S = first_s.shape[0]
+            samp_parts = []
+            for ev, o in zip(evals, out_dims):
+                if ev.samples is None:
+                    m_2d = _as_2d(ev.mean, o)
+                    samp_parts.append(jnp.broadcast_to(m_2d[None, :, :], (S, B, o)))
+                else:
+                    s_3d = ev.samples[:, :, None] if ev.samples.ndim == 2 else ev.samples
+                    samp_parts.append(s_3d)
+            samples = jnp.concatenate(samp_parts, axis=-1)
+
+        # 5. Derivative (Jacobian): (B, O_total, D) + static derivative_mask
+        if all(ev.derivative is None for ev in evals):
+            derivative = None
+            deriv_mask: tuple[bool, ...] = ()
+        else:
+            d_parts = []
+            d_bits: list[bool] = []
+            for ev, o in zip(evals, out_dims):
+                if ev.derivative is None:
+                    d_parts.append(jnp.zeros((B, o, D), dtype=dtype))
+                    d_bits.extend([False] * o)
+                else:
+                    d_3d = ev.derivative[:, None, :] if ev.derivative.ndim == 2 else ev.derivative
+                    d_parts.append(d_3d)
+                    d_bits.extend([True] * o)
+            derivative = jnp.concatenate(d_parts, axis=1)
+            deriv_mask = tuple(d_bits)
+
+        return SurrogateEvaluation(
+            mean=mean,
+            variance=variance,
+            covariance=covariance,
+            samples=samples,
+            derivative=derivative,
+            variance_mask=var_mask,
+            derivative_mask=deriv_mask,
+        )
+
+    def eval_means_only(self, x: jax.Array) -> jax.Array:
+        """Evaluate underlying mean_surrogate (e.g. frozen PCE) trends across channels: (B, O)."""
+        x_2d = jnp.atleast_2d(x)
+        parts = []
+        for s in self.surrogates:
+            m = s._eval_mean(x_2d) if getattr(s, "mean_surrogate", None) is not None else s.predict(x_2d).mean
+            parts.append(m[:, None] if m.ndim == 1 else m)
+        return jnp.concatenate(parts, axis=1)
 
     def fit(self, data: _loader, **kwargs) -> "CompositeSurrogate":
         new_surrogates = []
         for i, s in enumerate(self.surrogates):
             sliced_data = slice_data(data, self._output_splits, i, True)
             new_surrogates.append(s.fit(sliced_data, **kwargs))
-
         return update(self, "surrogates", new_surrogates)
 
 
@@ -385,6 +583,7 @@ def _update_PCE_gram_step(
 
 
 class PolynomialChaos(Surrogate):
+    
     max_degree: int = static_field(3)
     q_norm: float = static_field(1.0)
     poly_type: PolyKind | tuple[PolyKind, ...] = static_field("hermite")
@@ -405,6 +604,7 @@ class PolynomialChaos(Surrogate):
         max_degree: int = 3,
         q_norm: float = 1.0,
         poly_type: PolyKind | Sequence[PolyKind] = "hermite",
+        
     ):
 
         if isinstance(poly_type, str):

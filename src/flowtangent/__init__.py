@@ -54,6 +54,8 @@ if TYPE_CHECKING:
 
     from .components import Wing, Fuselage
 
+    from .utils.io import save_data, load_data
+
     # 4. Short-Name Namespace Routing
     from . import functional as F  # noqa: N812
     from . import components as comp
@@ -99,6 +101,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "null_step": (".utils", "null_step"),
     "Module": (".utils", "Module"),
     "configure_environment": (".utils", "configure_environment"),
+    "save_data": (".utils.io", "save_data"),
+    "load_data": (".utils.io", "load_data"),
     # Data & Components
     "units": (".data", "units"),
     "gases": (".data", "gases"),
