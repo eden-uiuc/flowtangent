@@ -45,7 +45,6 @@ import numpy as np
 from ..utils import (
     MERMAID_STYLES,
     Module,
-    NameType,
     Partial,
     compute_tree_delta,
     field,
@@ -57,7 +56,6 @@ from ..utils import (
     static_field,
     update,
 )
-from ..utils.typing import _Placeholder
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  ProcessStep
@@ -78,7 +76,7 @@ class ProcessStep(Module):
     def __init__(
         self,
         function: ProcessFunc | ProcessStep = null_step,
-        name: NameType = None,
+        name: str | None = None,
         *,
         _state_delta: Optional[State] = None,
         _system_delta: Optional[System] = None,
@@ -202,9 +200,6 @@ def array_barrier(state: State, system: System, settings: Settings):
 
     def _to_array(leaf, ndim: int = 1):
 
-        if isinstance(leaf, _Placeholder):
-            leaf_arr = jnp.zeros((1,) * ndim)
-            return leaf_arr
         # Check if it's a raw scalar, a list/tuple of scalars, OR already an array
         is_scalar = isinstance(leaf, (float, int, complex))
         is_iterable = isinstance(leaf, (list, tuple)) and all(isinstance(i, (float, int, complex)) for i in leaf)
@@ -258,7 +253,7 @@ class Process(ProcessStep):
     def __init__(
         self,
         steps: Sequence[ProcessStep | ProcessFunc] = (),
-        name: NameType = "Process",
+        name: str | None = "Process",
         *,
         initial_step: int = 0,
         _initial_state: Optional[State] = None,

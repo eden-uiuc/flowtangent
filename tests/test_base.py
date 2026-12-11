@@ -11,8 +11,8 @@ import pytest
 from jaxtyping import TypeCheckError
 
 from flowtangent.utils import base
-from flowtangent.utils.base import Module, StateDataMeta, empty_array, field, method_field, null_step, static_field
-from flowtangent.utils.typing import AnyArray, TimeScalar, TimeVector3, _
+from flowtangent.utils.base import Module, empty_array, field, method_field, null_step, static_field
+from flowtangent.utils.typing import AnyArray, TimeScalar, TimeVector3
 
 
 @pytest.fixture
@@ -197,10 +197,10 @@ def test_module_typechecks_annotated_methods(isolated_registry):
 
 
 def test_state_metaclass_shapes_missing_and_placeholder_arrays(isolated_registry):
-    class StateExample(Module, metaclass=StateDataMeta):
+    class StateExample(Module):
         scalar: TimeScalar
-        vector: TimeVector3 = _
-        arbitrary: AnyArray = _
+        vector: TimeVector3
+        arbitrary: AnyArray
         count: int = 4
 
     state = StateExample()
@@ -214,7 +214,7 @@ def test_state_metaclass_shapes_missing_and_placeholder_arrays(isolated_registry
 def test_state_metaclass_preserves_explicit_array_defaults(isolated_registry):
     initial = jnp.ones((2, 3))
 
-    class ExplicitStateExample(Module, metaclass=StateDataMeta):
+    class ExplicitStateExample(Module):
         vector: TimeVector3 = field(lambda: initial)
 
     assert ExplicitStateExample().vector is initial

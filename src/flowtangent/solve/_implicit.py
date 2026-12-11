@@ -367,7 +367,7 @@ class ImplicitAnalysis(Process):
     def __init__(
         self,
         analyze: Process = Process(name="Implicit Analysis Forward Pass"),
-        name: ftu.NameType = "ImplicitAnalysis",
+        name: str | None = "ImplicitAnalysis",
         solver: Any | str = optx.LevenbergMarquardt,
         solver_options: Optional[dict] = None,
         variables: tuple[Variable, ...] = (),

@@ -46,7 +46,7 @@ def dataset():
 
 @pytest.fixture
 def overlay_dataset():
-    return _OverlayDataset(_proxy=MemoryProxy({"x": np.arange(3.0), "y": np.arange(10.0, 13.0)}), _len=3)
+    return _OverlayDataset(proxy=MemoryProxy({"x": np.arange(3.0), "y": np.arange(10.0, 13.0)}), _len=3)
 
 
 @pytest.mark.parametrize("make_array", [np.asarray, jnp.asarray, torch.tensor])

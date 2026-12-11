@@ -27,7 +27,7 @@ from beartype.typing import Callable
 
 from ...core._component import Component
 from ...data.gases import Air, Gas
-from ...utils import Module, NameType, field, static_field, update
+from ...utils import Module, field, static_field, update
 from ...utils.typing import ScalarFloat
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -65,7 +65,7 @@ class PACTInput(Module):
         domain: GraphDomain = "flow",
         network_id: str = "",
         primary: bool = False,
-        name: NameType = "",
+        name: str | None = "",
         _assigned: bool = False,
     ) -> None:
 

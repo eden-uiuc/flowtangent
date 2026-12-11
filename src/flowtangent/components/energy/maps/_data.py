@@ -1,12 +1,9 @@
 import json
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 # import pycycle.api as pyc
-
-from ....data import units
 from ....utils.io import _ft_root
 from ._classes import CompressorMap, TurbineMap
 
@@ -205,5 +202,4 @@ def generate_stub():
 
 
 if __name__ == "__main__":
-    harvest_pycycle_maps()
     generate_stub()

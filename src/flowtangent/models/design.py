@@ -14,15 +14,14 @@ from jax.scipy.stats import norm
 
 from .. import utils as ftu
 from ..opt import _funcs as opt_funcs
-from ..utils import Module, TreePath, TreePathLike, field, method_field, static_field
-from ..utils.data import DataLoader, Dataset, StreamingDataset, LatentDataLoader, RandomSampler
-from ..utils.typing import NameType, _
+from ..utils import Module, TreePath, TreePathLike, method_field, static_field
+from ..utils.data import DataLoader, Dataset, LatentDataLoader, RandomSampler, StreamingDataset, random_split
 from .manifolds import Manifold
 from .surrogates import Surrogate, SurrogateEvaluation
 
 
 class Parameter(Module):
-    name: NameType = static_field("Parameter")
+    name: str | None = static_field("Parameter")
 
     path: Optional[TreePathLike] = None
 
@@ -76,8 +75,8 @@ class Parameter(Module):
 class RequirementEvaluation(Module):
     """Payload returned by a Requirement's evaluate method."""
 
-    met: jax.Array = _
-    residual: jax.Array = _  # Positive = margin of safety, Negative = violation
+    met: jax.Array
+    residual: jax.Array  # Positive = margin of safety, Negative = violation
     probability: Optional[jax.Array] = None
 
     log_likelihood: Optional[jax.Array] = None
@@ -133,7 +132,7 @@ class Requirement(Parameter):
     ) -> RequirementEvaluation:
 
         if not self._is_custom_extractor:
-            val = vals_dict[self.name]
+            val = vals_dict[self.name]  # type: ignore
         else:
             val = self.extract_func(vals_dict)  # type: ignore
 
@@ -185,18 +184,18 @@ class DesignSpace(Module):
     and standard gradient-based optimization.
     """
 
-    dataset: Dataset = field(_)
+    dataset: Dataset
     strict_dataset: bool = static_field(True)
 
-    parameters: tuple[Parameter, ...] = _
-    requirements: tuple[Requirement, ...] = _
+    parameters: tuple[Parameter, ...]
+    requirements: tuple[Requirement, ...] = ()
 
-    manifold: Manifold = _
-    surrogate: Surrogate = _
+    manifold: Manifold
+    surrogate: Surrogate
 
     solver: Any = optx.BFGS
 
-    _unravel: Callable = method_field(_)
+    _unravel: Callable = method_field(ftu.null_step)
 
     @property
     def _param_map(self):
@@ -214,7 +213,7 @@ class DesignSpace(Module):
     def X(self) -> jax.Array:
         """Extracts all physical inputs from the dataset as a packed [N, D] array."""
         # Because self.inputs is sorted, this guarantees the exact same
-        # packing order as ravel_pytree!
+        # packing order as ravel_pytree
         cols = [jnp.atleast_1d(getattr(self.dataset, str(p.name))) for p in self.inputs]
         return jnp.column_stack(cols)
 
@@ -244,9 +243,7 @@ class DesignSpace(Module):
                 try:
                     dataset_val = jnp.atleast_1d(sample_row[str(p.name)])
                 except Exception as e:
-                    raise ValueError(
-                            f"Could not resolve Parameter '{p.name}' from dataset: {e}"
-                        )
+                    raise ValueError(f"Could not resolve Parameter '{p.name}' from dataset: {e}")
                 tp = TreePath.cast(p.path)
                 new_p = eqx.tree_at(lambda x: x.path, p, TreePath(tp.path, dataset_val, tp.path_slice, tp.name))
                 initialized_params.append(new_p)
@@ -281,40 +278,76 @@ class DesignSpace(Module):
         _, unravel_fn = ravel_pytree(ordered_defaults)
         object.__setattr__(self, "_unravel", unravel_fn)
 
-    def get_dataloader(self, batch_size: int = 16384, shuffle: bool = True, **kwargs) -> DataLoader:
+    def get_dataloaders(
+        self,
+        batch_size: int = 16384,
+        shuffle: bool = True,
+        test_split: Optional[float] = None,
+        split_key: Optional[jax.Array] = None,
+        **kwargs,
+    ) -> tuple[DataLoader, Optional[DataLoader]]:
         """
-        Creates an out-of-core Iterable DataLoader that streams [X_batch, Y_batch] 
+        Creates an out-of-core Iterable DataLoader that streams [X_batch, Y_batch]
         matrices on the fly, optimized for chunked storage backends.
         """
-        # 1. Extract parameter string names
+
+        if test_split is not None:
+            assert split_key is not None, "Creating a test dataloader requires a split_key."
+            train_data, test_data = random_split(self.dataset, [1.0 - test_split, test_split], split_key)  # type: ignore
+        else:
+            train_data = self.dataset
+
+            # 1. Extract parameter string names
         read_cols = [str(p.name) for p in self.parameters if not p.is_transform]
-        
+
         tf_cols = [p for p in self.parameters if p.is_transform]
         if len(tf_cols) > 0:
-            for inp in tf_cols: read_cols.extend(inp.transform_sources)
+            for inp in tf_cols:
+                read_cols.extend(inp.transform_sources)
 
         in_names = [str(p.name) for p in self.inputs]
         out_names = [str(p.name) for p in self.outputs]
 
         # 2. Instantiate the standalone Iterable wrapper
-        iterable_ds = StreamingDataset(
-            dataset=self.dataset,
+        train_ds = StreamingDataset(
+            dataset=train_data,
             in_names=in_names,
             out_names=out_names,
             batch_size=batch_size,
             shuffle=shuffle,
-            read_cols=read_cols
+            read_cols=read_cols,
         )
-        
-        # 3. Pass to the FT DataLoader facade. 
+
+        train_dl = DataLoader(
+            dataset=train_ds,
+            batch_size=None,  # type: ignore
+            collate_fn=lambda x: x,
+            **kwargs,
+        )
+
+        if test_split is not None:
+            test_ds = StreamingDataset(
+                dataset=test_data,
+                in_names=in_names,
+                out_names=out_names,
+                batch_size=batch_size,
+                shuffle=shuffle,
+                read_cols=read_cols,
+            )
+
+            test_dl = DataLoader(
+                dataset=test_ds,
+                batch_size=None,  # type: ignore
+                collate_fn=lambda x: x,
+                **kwargs,
+            )
+        else:
+            test_dl = None
+
+        # 3. Pass to the FT DataLoader facade.
         # batch_size=None disables PyTorch's native batching, allowing our
         # iterator to yield the pre-stacked matrices directly.
-        return DataLoader(
-            dataset=iterable_ds,
-            batch_size=None,
-            collate_fn=lambda x: x,
-            **kwargs
-        )
+        return (train_dl, test_dl)
 
     def project(self, physical_inputs: dict) -> jax.Array:
         """
@@ -369,7 +402,7 @@ class DesignSpace(Module):
             # Combine physical inputs and predicted outputs into a single dictionary
             full_dict = self.reconstruct(x_in)
             for i, p in enumerate(self.outputs):
-                full_dict[p.name] = preds.means[i]
+                full_dict[p.name] = preds.mean[i]  # type: ignore
 
             residuals = {}
             for req in self.requirements:
@@ -381,7 +414,7 @@ class DesignSpace(Module):
         preds = self.evaluate(x)
         full_dict = self.reconstruct(x)
         for i, p in enumerate(self.outputs):
-            full_dict[p.name] = preds.means[i]
+            full_dict[p.name] = preds.mean[i]  # type: ignore
 
         jacobians = jax.jacrev(_get_residuals)(x) if compute_derivatives else {}
 
@@ -414,7 +447,7 @@ class DesignSpace(Module):
             # Default to scanning the dataset in random order
             sampler = RandomSampler(self.dataset)
 
-        dataloader = self.get_dataloader(batch_size=batch_size, sampler=sampler, shuffle=False)
+        dataloader = self.get_dataloaders(batch_size=batch_size, sampler=sampler, shuffle=False)
 
         feasible_points = []
         collected = 0
@@ -422,7 +455,7 @@ class DesignSpace(Module):
         # Create a vmap-able function to check feasibility across a batch
         def check_batch_feasible(x_batch_point):
             req_evals = self.evaluate_requirements(x_batch_point)
-            return jnp.all(jnp.array([req_evals[name].met for name in req_names]))
+            return jnp.all(jnp.array([req_evals[name].met for name in req_names]))  # type: ignore
 
         check_batch_vmap = jax.vmap(check_batch_feasible)
 
@@ -549,21 +582,27 @@ class DesignSpace(Module):
         surrogate_epochs: int = 0,
         manifold_stop_fn: Optional[Callable] = None,
         surrogate_stop_fn: Optional[Callable] = None,
-        **dataloader_kwargs
+        test_split: Optional[float] = 0.0,
+        **dataloader_kwargs,
     ) -> "DesignSpace":
         """
         Streams the current dataset to fine-tune the models.
         """
-        dataloader = self.get_dataloader(batch_size=batch_size, **dataloader_kwargs)
+        train_dl, test_dl = self.get_dataloaders(batch_size=batch_size, **dataloader_kwargs)
 
         if manifold_epochs > 0:
-            new_manifold = self.manifold.fit(dataloader, epochs=manifold_epochs, stop_fn=manifold_stop_fn)
-        else: new_manifold = self.manifold
+            new_manifold = self.manifold.fit(train_dl, epochs=manifold_epochs, stop_fn=manifold_stop_fn)
+        else:
+            new_manifold = self.manifold
 
         if surrogate_epochs > 0:
-            latent_dataloader = LatentDataLoader(dataloader, new_manifold)
-            new_surrogate = self.surrogate.fit(latent_dataloader, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn)
-        else: new_surrogate = self.surrogate
+            z_train_dl = LatentDataLoader(train_dl, new_manifold)
+            z_test_dl = LatentDataLoader(test_dl, new_manifold)
+            new_surrogate = self.surrogate.fit(
+                z_train_dl, test_data=z_test_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn
+            )
+        else:
+            new_surrogate = self.surrogate
 
         return eqx.tree_at(lambda s: (s.manifold, s.surrogate), self, (new_manifold, new_surrogate))
 
@@ -601,7 +640,7 @@ class DesignSpace(Module):
             latent_mask_chunks = []
 
             # Use shuffle=False so the batch order perfectly matches the dataset row order
-            for x_batch, _ in self.get_dataloader(shuffle=False):
+            for x_batch, _ in self.get_dataloaders(shuffle=False):
                 z_batch = jax.vmap(self.manifold.encode)(x_batch)
 
                 in_bounds = jnp.all((z_batch >= latent_bounds[0]) & (z_batch <= latent_bounds[1]), axis=-1)
@@ -631,9 +670,9 @@ class DesignSpace(Module):
 
 
 class DesignSubspace(Module):
-    base_space: Any = _
-    latent_bounds: Optional[tuple[jax.Array, jax.Array]] = _
-    primal_bounds: Optional[dict[str, tuple[Optional[float], Optional[float]]]] = _
+    base_space: Any
+    latent_bounds: Optional[tuple[jax.Array, jax.Array]]
+    primal_bounds: Optional[dict[str, tuple[Optional[float], Optional[float]]]]
 
     def __getattr__(self, name: str):
         """
@@ -748,7 +787,7 @@ class ActiveSpace(DesignSpace):
     def domain_trust(self, x: Optional[jax.Array] = None, method: str = "exponential_trust", **kwargs) -> jax.Array:
         preds = self.evaluate(x)
         trust_fn = getattr(opt_funcs, method)
-        return trust_fn(preds.variances, **kwargs)
+        return trust_fn(preds.variance, **kwargs)
 
     def evaluate_requirements(
         self, x: jax.Array, compute_derivatives: bool = False
@@ -760,8 +799,8 @@ class ActiveSpace(DesignSpace):
             full_means = self.reconstruct(x_in)
             full_vars = {}
             for i, p in enumerate(self.outputs):
-                full_means[p.name] = preds.means[i]
-                full_vars[p.name] = preds.variances[i]
+                full_means[p.name] = preds.mean[i]
+                full_vars[p.name] = preds.variance[i]
 
             res_dict = {}
             ll_dict = {}
@@ -967,3 +1006,6 @@ class ActiveSpace(DesignSpace):
             return new_space.fit_models(**refit_kwargs)  # type: ignore
 
         return new_space  # type: ignore
+
+
+__all__ = ["Parameter", "Requirement", "DesignSpace", "ActiveSpace"]

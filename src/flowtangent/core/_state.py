@@ -15,7 +15,7 @@ import jax
 from ..utils import Module, empty_array, field, update
 
 # package imports
-from ._state_data import (
+from .state_data import (
     Aerodynamics,
     FrameData,
     Freestream,

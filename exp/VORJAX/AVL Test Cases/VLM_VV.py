@@ -27,7 +27,7 @@ from flowtangent.library.components.airfoils import Airfoil
 
 from flowtangent.framework import Process, State, Settings, JacobianMap
 from flowtangent.core._systems import Aircraft
-from flowtangent.core._state_data import Time
+from flowtangent.core.state_data import Time
 
 from flowtangent.framework.analyses.aero import VLM, VORJAX_Settings, InitializeVLM, VLMVortices, SupersonicSettings
 

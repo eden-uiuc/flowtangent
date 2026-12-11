@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from flowtangent.core._state import State
     from flowtangent.core._systems import Aircraft
 
-from flowtangent.core._state_data._aero import ComponentCoeffs
+from flowtangent.core.state_data._aero import ComponentCoeffs
 from flowtangent.utils import inputs, outputs, update
 
 # ----------------------------------------------------------------------------------------------------------------------

@@ -43,6 +43,7 @@ cuda11 = ["jax[cuda11]"]
 tpu = ["jax[tpu]"]
 rocm7 = ["jax[rocm7-local]"]
 oneapi = ["jax[oneapi]"]
+uct = ["uncertainty_toolbox"]
 
 [dependency-groups]
 dev = [
@@ -124,8 +125,10 @@ section-order = [
 # Ignore unused imports (F401) and import sorting (I) globally for init files
 "__init__.py" = ["F401", "I","E402"]
 "src/flowtangent/components/airfoils/_data.pyi" = ["N816"] # Ignore case for airfoil names
+"src/flowtangent/utils/data.py" = ["PD011", "PD003"] # Ignore Pandas inspection on XArray
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]       # Only look for tests in the tests/ directory
 python_files = "test_*.py"  # Only run files that start with test_
 addopts = "-p no:doctest"   # Explicitly disable doctest auto-discovery
+filterwarnings = ["ignore::SyntaxWarning:uncertainty_toolbox.*"]
