@@ -63,7 +63,7 @@ def plot_airfoil(
                 y=raw_coords[:, 1],
                 mode="markers",
                 name="Raw Data",
-                marker=dict(size=6, symbol="circle-open", opacity=0.7, line=dict(width=1.5)),
+                marker=dict(size=6, symbol="circle-open", opacity=1.0, line=dict(width=1.5)),
             )
         )
 

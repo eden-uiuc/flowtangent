@@ -24,7 +24,6 @@ from ...plots import plot_airfoil, styles
 
 @total_ordering
 class Airfoil(Component):
-    name: str = field("Airfoil", static=True)
     source_file: Optional[str | Path] = None
 
     thickness_to_chord: float = 0.0
