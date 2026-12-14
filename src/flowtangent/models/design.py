@@ -1,5 +1,4 @@
 import warnings
-from functools import partial
 from typing import Any, Optional, Sequence, Literal
 
 import blackjax
@@ -8,13 +7,12 @@ import jax
 import jax.numpy as jnp
 import optimistix as optx
 from beartype.typing import Callable
-from blackjax.mcmc.hmc import HMCState
 from jax.flatten_util import ravel_pytree
 from jax.scipy.stats import norm
 
 from .. import utils as ftu
 from ..opt import _funcs as opt_funcs
-from ..utils import Module, TreePath, TreePathLike, field, method_field, static_field
+from ..utils import Module, TreePath, TreePathLike, method_field, static_field
 from ..utils.data import DataLoader, Dataset, LatentDataLoader, RandomSampler, StreamingDataset, random_split
 from ..utils.math import gaussian_interval_logprob
 from .manifolds import Manifold

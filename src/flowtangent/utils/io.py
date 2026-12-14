@@ -3,15 +3,11 @@ import itertools
 import json
 import logging
 import os
+import sys
 import string
 import warnings
-
-try:
-    import orjson
-    _HAS_ORJSON = True
-except ImportError:
-    _HAS_ORJSON = False
-
+import importlib
+from types import ModuleType
 
 from datetime import datetime
 from pathlib import Path
@@ -22,11 +18,25 @@ import jax.numpy as jnp
 import numpy as np
 from beartype.typing import Callable
 
-
 from .base import FLOWTANGENT_REGISTRY, Module, field
 
 # Import our tree utility for checking defaults during serialization
 from .tree import is_equivalent
+
+# Optional Packages
+
+try:
+    import orjson
+    _HAS_ORJSON = True
+except ImportError:
+    _HAS_ORJSON = False
+
+try:
+    from safetensors import safe_open
+    from safetensors.numpy import save_file as _st_save_file
+    _HAS_SAFETENSORS = True
+except ImportError:
+    _HAS_SAFETENSORS = False
 
 # ---------------------------------------------------------
 # Input/Output Function Decorators
@@ -134,6 +144,7 @@ _ORJSON_SAFE_DTYPES = {
     np.dtype("uint64"),
     np.dtype("bool"),
 }
+_SAFETENSORS_SAFE_DTYPES = _ORJSON_SAFE_DTYPES | {np.dtype("float16")}
 
 def _get_cached_default(cls: type) -> tuple[bool, Any]:
     cached = _DEFAULT_INSTANCE_CACHE.get(cls)
@@ -147,29 +158,56 @@ def _get_cached_default(cls: type) -> tuple[bool, Any]:
     return res
 
 
-def serialize_node(obj: Any, _use_numpy_passthrough: bool=False):
-    """Recusively serializes FT Modules by saving only deviations from defaults in FT module registry"""
+def _normalize_for_safetensors(host_arr: np.ndarray) -> np.ndarray:
+    """Ensures native byte-order, C-contiguity, and safetensors-compatible dtype."""
+    if host_arr.dtype not in _SAFETENSORS_SAFE_DTYPES:
+        # e.g. jax.numpy.bfloat16 -> promote to float32 for universal safetensors/numpy portability
+        if np.issubdtype(host_arr.dtype, np.floating) or host_arr.dtype.name == "bfloat16":
+            host_arr = host_arr.astype(np.float32)
+        elif np.issubdtype(host_arr.dtype, np.signedinteger):
+            host_arr = host_arr.astype(np.int64)
+        elif np.issubdtype(host_arr.dtype, np.unsignedinteger):
+            host_arr = host_arr.astype(np.uint64)
+
+    if not host_arr.flags.c_contiguous or not host_arr.dtype.isnative:
+        host_arr = np.ascontiguousarray(host_arr, dtype=host_arr.dtype.newbyteorder("="))
+    return host_arr
+
+
+def serialize_node(
+    obj: Any,
+    _use_numpy_passthrough: bool = False,
+    _tensor_sink: Optional[dict[str, np.ndarray]] = None,
+    _path: str = "root",
+):
+    """Recursively serializes FT Modules by saving only deviations from defaults in FT module registry."""
     if isinstance(obj, (int, float, str, bool, type(None))):
         return obj
 
     if isinstance(obj, (jax.Array, np.ndarray)):
         host_arr = np.asarray(obj)
+
+        # --- Fast Binary Path: Safetensors Tensor Sink ---
+        if _tensor_sink is not None:
+            key = _path
+            if key in _tensor_sink:
+                key = f"{_path}__{len(_tensor_sink)}"
+            _tensor_sink[key] = _normalize_for_safetensors(host_arr)
+            return {"__type__": "safetensor", "key": key}
+
+        # --- Legacy JSON / orjson Path ---
         if _use_numpy_passthrough:
-            # 1. 0D arrays (shape == ()) -> .tolist() unboxes to a single Python scalar in O(1)
-            #    Wait: keep 0D wrapped in .tolist() so `jnp.asarray(np.asarray(scalar))` restores a 0D array!
             if host_arr.ndim == 0:
                 data_payload = host_arr.tolist()
             else:
-                # Promote float16 / bfloat16 -> float32 if present
                 if host_arr.dtype not in _ORJSON_SAFE_DTYPES:
-                    if np.issubdtype(host_arr.dtype, np.floating):
+                    if np.issubdtype(host_arr.dtype, np.floating) or host_arr.dtype.name == "bfloat16":
                         host_arr = host_arr.astype(np.float32)
                     elif np.issubdtype(host_arr.dtype, np.signedinteger):
                         host_arr = host_arr.astype(np.int64)
                     elif np.issubdtype(host_arr.dtype, np.unsignedinteger):
                         host_arr = host_arr.astype(np.uint64)
 
-                # Ensure native byte order and C-contiguous memory layout for orjson's Rust slice reader
                 if not host_arr.flags.c_contiguous or not host_arr.dtype.isnative:
                     host_arr = np.ascontiguousarray(host_arr, dtype=host_arr.dtype.newbyteorder("="))
 
@@ -189,104 +227,293 @@ def serialize_node(obj: Any, _use_numpy_passthrough: bool=False):
                 continue
 
             if has_default:
-                default_v = default_dict.get(k, _SENTINEL)  #type: ignore
+                default_v = default_dict.get(k, _SENTINEL)  # type: ignore
                 if default_v is not _SENTINEL and is_equivalent(v, default_v):
                     continue
 
-            state[k] = serialize_node(v, _use_numpy_passthrough)
+            child_path = k if _path == "root" else f"{_path}.{k}"
+            state[k] = serialize_node(v, _use_numpy_passthrough, _tensor_sink, child_path)
 
-        return {"__class__": cls.__name__, "state": state}
+        return {"__class__": cls.__name__, "__module__": cls.__module__, "state": state}
 
     if isinstance(obj, list):
-        return {"__type__": "list", "data": [serialize_node(i, _use_numpy_passthrough) for i in obj]}
+        return {
+            "__type__": "list",
+            "data": [
+                serialize_node(i, _use_numpy_passthrough, _tensor_sink, f"{_path}.{idx}")
+                for idx, i in enumerate(obj)
+            ],
+        }
     if isinstance(obj, tuple):
-        return {"__type__": "tuple", "data": [serialize_node(i, _use_numpy_passthrough) for i in obj]}
+        return {
+            "__type__": "tuple",
+            "data": [
+                serialize_node(i, _use_numpy_passthrough, _tensor_sink, f"{_path}.{idx}")
+                for idx, i in enumerate(obj)
+            ],
+        }
     if isinstance(obj, dict):
-        return {"__type__": "dict", "data": {k: serialize_node(v, _use_numpy_passthrough) for k, v in obj.items()}}
+        return {
+            "__type__": "dict",
+            "data": {
+                k: serialize_node(v, _use_numpy_passthrough, _tensor_sink, f"{_path}.{k}")
+                for k, v in obj.items()
+            },
+        }
 
-    
     name = getattr(obj, "name", str(obj))
     warnings.warn(f"Attempted to save '{name}' with unregistered class {type(obj).__name__}.", UserWarning)
     return {"__type__": "unknown", "data": str(obj)}
 
+def _resolve_registered_class(cls_name: str, module_hint: Optional[str] = None) -> type:
+    """
+    Resolves `cls_name` from `FLOWTANGENT_REGISTRY`, lazily importing matching exports
+    from `flowtangent`'s `_LAZY_EXPORTS` hierarchy on demand if not yet loaded.
+    """
+    # 0. Fast path: already imported and registered
+    cls = FLOWTANGENT_REGISTRY.get(cls_name)
+    if cls is not None:
+        return cls
 
-def deserialize_node(data):
+    # 1. Exact module hint path (for checkpoints saved with "__module__")
+    if module_hint and module_hint.startswith("flowtangent"):
+        try:
+            importlib.import_module(module_hint)
+            cls = FLOWTANGENT_REGISTRY.get(cls_name)
+            if cls is not None:
+                return cls
+        except ImportError:
+            pass
+
+    root_pkg = sys.modules.get("flowtangent")
+    if root_pkg is None:
+        root_pkg = importlib.import_module("flowtangent")
+
+    # 2. Targeted O(1) lookup across `_LAZY_EXPORTS` dicts without importing unrelated heavy modules
+    visited: set[str] = set()
+
+    def _search_lazy_package(pkg: ModuleType, eager_sweep: bool) -> Optional[type]:
+        pkg_name = pkg.__name__
+        if pkg_name in visited:
+            return None
+        visited.add(pkg_name)
+
+        lazy_map: dict[str, tuple[str, str | None]] = getattr(pkg, "_LAZY_EXPORTS", {})
+
+        # First check if `cls_name` itself is a direct lazy hoist on `pkg`!
+        if cls_name in lazy_map or hasattr(pkg, "__getattr__"):
+            try:
+                getattr(pkg, cls_name)
+                if cls_name in FLOWTANGENT_REGISTRY:
+                    return FLOWTANGENT_REGISTRY[cls_name]
+            except AttributeError:
+                pass
+
+        # Next inspect child submodules declared in `_LAZY_EXPORTS` (e.g. ".models", ".data")
+        for export_name, (rel_mod, attr_name) in lazy_map.items():
+            # Skip pure plotting dependencies during fallback unless eager_sweep is requested
+            if not eager_sweep and "plot" in rel_mod:
+                continue
+
+            if attr_name is None:
+                # `export_name` is a lazy submodule alias (like "models" -> ".models")
+                submod = getattr(pkg, export_name)
+                if cls_name in FLOWTANGENT_REGISTRY:
+                    return FLOWTANGENT_REGISTRY[cls_name]
+                if isinstance(submod, ModuleType):
+                    found = _search_lazy_package(submod, eager_sweep=eager_sweep)
+                    if found is not None:
+                        return found
+            elif eager_sweep:
+                # Force-trigger remaining lazy class hoists inside `pkg`
+                getattr(pkg, export_name)
+                if cls_name in FLOWTANGENT_REGISTRY:
+                    return FLOWTANGENT_REGISTRY[cls_name]
+
+        return FLOWTANGENT_REGISTRY.get(cls_name)
+
+    # Pass 1: Check direct hoists + recurse into lazy subpackages (skipping `plots`)
+    cls = _search_lazy_package(root_pkg, eager_sweep=False)
+    if cls is not None:
+        return cls
+
+    # Pass 2: Full exhaustive sweep across all remaining `_LAZY_EXPORTS` & `dir(root_pkg)`
+    visited.clear()
+    cls = _search_lazy_package(root_pkg, eager_sweep=True)
+    if cls is not None:
+        return cls
+
+    for name in dir(root_pkg):
+        if not name.startswith("_"):
+            getattr(root_pkg, name)
+            if cls_name in FLOWTANGENT_REGISTRY:
+                return FLOWTANGENT_REGISTRY[cls_name]
+
+    raise ValueError(f"Class '{cls_name}' is not registered in FlowTangent and cannot be loaded.")
+
+def deserialize_node(data: Any, _tensor_source: Optional[dict[str, jax.Array]] = None):
     """Deserializes FT modules by augmenting class defaults with data saved by serialize_node."""
     if not isinstance(data, dict):
         return data
 
-    # Fast single-lookup dispatch on "__type__" vs "__class__"
     node_type = data.get("__type__")
     if node_type is not None:
+        if node_type == "safetensor":
+            if _tensor_source is None:
+                raise ValueError("Encountered safetensor leaf without a loaded `_tensor_source` buffer.")
+            return _tensor_source[data["key"]]
         if node_type == "ndarray":
-            # C-level NumPy list parser -> single contiguous buffer upload to JAX
             return jnp.asarray(np.asarray(data["data"]))
         if node_type == "list":
-            return [deserialize_node(i) for i in data["data"]]
+            return [deserialize_node(i, _tensor_source) for i in data["data"]]
         if node_type == "tuple":
-            return tuple(deserialize_node(i) for i in data["data"])
+            return tuple(deserialize_node(i, _tensor_source) for i in data["data"])
         if node_type == "dict":
-            return {k: deserialize_node(v) for k, v in data["data"].items()}
+            return {k: deserialize_node(v, _tensor_source) for k, v in data["data"].items()}
         return data
 
     cls_name = data.get("__class__")
     if cls_name is not None:
-        cls = FLOWTANGENT_REGISTRY.get(cls_name)
+        cls = _resolve_registered_class(cls_name, data.get("__module__"))
         if cls is None:
             raise ValueError(f"Class '{cls_name}' is not registered and cannot be loaded.")
 
-        # Always construct a fresh instance so mutable defaults aren't shared across loads
         try:
             instance = cls()
         except TypeError:
             instance = object.__new__(cls)
 
         for k, v in data["state"].items():
-            object.__setattr__(instance, k, deserialize_node(v))
+            object.__setattr__(instance, k, deserialize_node(v, _tensor_source))
         return instance
 
     return data
 
 
-def save_data(obj: Any, filename: str | Path, compresslevel: int = 2):
-    """Saves FT modules to gzipped JSON file (100% compatible with legacy load_data)."""
-    file_path = Path(filename).resolve()
+def save_data(
+    obj: Any,
+    filename: str | Path,
+    safetensors: bool = True,
+    compresslevel: int = 2,
+) -> Path:
+    """
+    Saves FT modules to `.safetensors` (default, compact binary + JSON metadata header)
+    or legacy gzipped JSON (`safetensors=False`).
+    """
+    file_path = Path(filename)
+    # Respect explicit legacy extensions (.json.gz / .gz) if caller didn't rename the path,
+    # or auto-append .safetensors when no extension was provided.
+    if safetensors and file_path.suffix == "":
+        file_path = file_path.with_suffix(".safetensors")
+    file_path = file_path.resolve()
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=RuntimeWarning)
-        payload = serialize_node(obj, _use_numpy_passthrough=_HAS_ORJSON)
+    if safetensors:
+        if not _HAS_SAFETENSORS:
+            raise ImportError(
+                "Saving with `safetensors=True` requires the `safetensors` package (`pip install safetensors`). "
+                "Install it or pass `safetensors=False` for gzipped JSON."
+            )
 
-    # Encode full JSON buffer in C/Rust first, then compress in one bulk C-level gzip write
-    if _HAS_ORJSON:
-        raw_bytes = orjson.dumps(payload, option=orjson.OPT_SERIALIZE_NUMPY)  #type: ignore
+        tensors: dict[str, np.ndarray] = {}
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=RuntimeWarning)
+            skeleton = serialize_node(obj, _use_numpy_passthrough=False, _tensor_sink=tensors)
+
+        # safetensors requires at least one tensor buffer in the file body
+        if not tensors:
+            tensors["__ft_empty__"] = np.empty((0,), dtype=np.float32)
+
+        skeleton_str = (
+            orjson.dumps(skeleton).decode("utf-8")  # type: ignore
+            if _HAS_ORJSON
+            else json.dumps(skeleton, separators=(",", ":"))
+        )
+        has_f64 = any(arr.dtype == np.float64 for arr in tensors.values())
+        metadata = {
+            "format": "flowtangent",
+            "root_class": type(obj).__name__,
+            "has_float64": "true" if has_f64 else "false",
+            "ft_skeleton": skeleton_str,
+        }
+        _st_save_file(tensors, str(file_path), metadata=metadata)
     else:
-        raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=RuntimeWarning)
+            payload = serialize_node(obj, _use_numpy_passthrough=_HAS_ORJSON)
 
-    with gzip.open(file_path, "wb", compresslevel=compresslevel) as f:
-        f.write(raw_bytes)
+        if _HAS_ORJSON:
+            raw_bytes = orjson.dumps(payload, option=orjson.OPT_SERIALIZE_NUMPY)  # type: ignore
+        else:
+            raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+        with gzip.open(file_path, "wb", compresslevel=compresslevel) as f:
+            f.write(raw_bytes)
 
     name = getattr(obj, "name", "")
+    fmt_tag = "safetensors" if safetensors else "gzip-json"
     print(
-        f"Successfully saved {type(obj).__name__} '{name}' to {file_path}"
+        f"Successfully saved {type(obj).__name__} '{name}' ({fmt_tag}) to {file_path}"
         if name
-        else f"Successfully saved {type(obj).__name__} to {file_path}"
+        else f"Successfully saved {type(obj).__name__} ({fmt_tag}) to {file_path}"
     )
+    return file_path
 
 
-def load_data(filename: str | Path) -> Any:
-    """Loads FT modules from gzipped JSON file."""
-    with gzip.open(filename, "rb") as f:
-        raw_bytes = f.read()
+def load_data(filename: str | Path, safetensors: Optional[bool] = None) -> Any:
+    """
+    Loads FT modules from `.safetensors` or gzipped JSON.
+    When `safetensors=None` (default), auto-detects the format from the file's magic bytes!
+    """
+    file_path = Path(filename).resolve()
+    if not file_path.exists() and file_path.suffix == "" and file_path.with_suffix(".safetensors").exists():
+        file_path = file_path.with_suffix(".safetensors")
 
-    payload = orjson.loads(raw_bytes) if _HAS_ORJSON else json.loads(raw_bytes)  #type: ignore
+    # Auto-detect gzip magic bytes (0x1f 0x8b) vs safetensors binary header
+    if safetensors is None:
+        with open(file_path, "rb") as f_probe:
+            magic = f_probe.read(2)
+        use_st = magic != b"\x1f\x8b" and file_path.suffix != ".json"
+    else:
+        use_st = safetensors
 
-    obj = deserialize_node(payload)
+    if use_st:
+        if not _HAS_SAFETENSORS:
+            raise ImportError(
+                f"Loading '{file_path.name}' requires `safetensors` (`pip install safetensors`)."
+            )
+
+        tensors: dict[str, jax.Array] = {}
+        with safe_open(str(file_path), framework="np") as f:
+            metadata = f.metadata() or {}
+            if "ft_skeleton" not in metadata:
+                raise ValueError(
+                    f"'{file_path}' is a valid safetensors file, but lacks FlowTangent's `ft_skeleton` header."
+                )
+            if metadata.get("has_float64") == "true" and not jax.config.jax_enable_x64:
+                warnings.warn(
+                    f"'{file_path.name}' contains float64 weights, while `jax_enable_x64` is currently False. "
+                    "Arrays will be downcast to float32; enable x64 before loading if Cholesky precision is required.",
+                    UserWarning,
+                )
+            for k in f.keys():
+                if k != "__ft_empty__":
+                    tensors[k] = jnp.asarray(f.get_tensor(k))
+
+        raw_skel = metadata["ft_skeleton"]
+        payload = orjson.loads(raw_skel) if _HAS_ORJSON else json.loads(raw_skel)  # type: ignore
+        obj = deserialize_node(payload, _tensor_source=tensors)
+    else:
+        with gzip.open(file_path, "rb") as f:
+            raw_bytes = f.read()
+        payload = orjson.loads(raw_bytes) if _HAS_ORJSON else json.loads(raw_bytes)  # type: ignore
+        obj = deserialize_node(payload)
+
     name = getattr(obj, "name", "")
     print(
-        f"Successfully loaded {type(obj).__name__} '{name}' from {filename}"
+        f"Successfully loaded {type(obj).__name__} '{name}' from {file_path}"
         if name
-        else f"Successfully loaded {type(obj).__name__} from {filename}"
+        else f"Successfully loaded {type(obj).__name__} from {file_path}"
     )
     return obj
 
