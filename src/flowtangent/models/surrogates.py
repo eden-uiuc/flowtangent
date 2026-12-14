@@ -23,6 +23,7 @@ def _sum_optional(*leaves: Any) -> Any:
         return None
     return sum(present[1:], present[0])
 
+
 class SurrogateEvaluation(eqx.Module):
     """The universal, strongly-typed return payload for all surrogates."""
 
@@ -81,6 +82,7 @@ class SurrogateEvaluation(eqx.Module):
         if self.covariance is None and other.covariance is None:
             covariance = None
         else:
+
             def _to_cov(ev: "SurrogateEvaluation") -> Optional[jax.Array]:
                 if ev.covariance is not None:
                     return ev.covariance
@@ -287,13 +289,14 @@ class Surrogate(Module):
 
         return CompositeSurrogate(left + right)
 
-    def __call__(self, x: jax.Array, compute_derivatives: bool=False) -> SurrogateEvaluation:
+    def __call__(self, x: jax.Array, compute_derivatives: bool = False) -> SurrogateEvaluation:
         return self.predict(x, compute_derivatives)
 
-class FrozenSurrogate(Surrogate):
 
+class FrozenSurrogate(Surrogate):
     def fit(self, data: _loader, **kwargs) -> "Surrogate":
         raise ValueError("Cannot fit a frozen surrogate.")
+
 
 class CompositeSurrogate(Surrogate):
     surrogates: list[Surrogate]
@@ -323,9 +326,7 @@ class CompositeSurrogate(Surrogate):
         out_sizes = [s.output_dim for s in surrogates[:-1]]
         self._output_splits = tuple(int(v) for v in np.cumsum(out_sizes))
         self.target_names = (
-            tuple(target_names)
-            if target_names is not None
-            else tuple(f"y_{i}" for i in range(self.output_dim))
+            tuple(target_names) if target_names is not None else tuple(f"y_{i}" for i in range(self.output_dim))
         )
         super().__init__(input_dim=self.input_dim, output_dim=self.output_dim, **kwargs)
 
@@ -587,7 +588,6 @@ def _update_PCE_gram_step(
 
 
 class PolynomialChaos(Surrogate):
-
     name: str | None = static_field("PolynomicalChaos")
     max_degree: int = static_field(3)
     q_norm: float = static_field(1.0)
@@ -756,7 +756,9 @@ class PolynomialChaos(Surrogate):
     def _predict_single(self, z: jax.Array) -> jax.Array:
         return self._eval_basis_single(z) @ self._coefficients
 
-    def predict(self, x: jax.Array, compute_derivatives: bool = False, compute_variance: bool=False) -> "SurrogateEvaluation":
+    def predict(
+        self, x: jax.Array, compute_derivatives: bool = False, compute_variance: bool = False
+    ) -> "SurrogateEvaluation":
 
         mean = jax.vmap(self._predict_single)(x)
         var = self.epistemic_variance(x) if compute_variance else None
@@ -939,16 +941,17 @@ class RadialBasisFunction(Surrogate):
 
         return eqx.tree_at(lambda m: (m.centers, m.weights), self, (X_full, W))
 
+
 class FrozenSVGPR(FrozenSurrogate):
     """Read-only O(M^2) inference view of a trained SVGPR. Never serialized."""
 
     inducing_points: jax.Array
     kernel: Any
     mean_surrogate: Any
-    L_zz_inv_T: jax.Array          # (M, M) lower Cholesky of K_zz
-    alpha_mean: jax.Array    # (M, Q) = L_zz^{-T} @ m_u
-    W_cov: jax.Array         # (M, M) = L_zz^{-T} @ L_var
-    noise_var: jax.Array     # (Q,)
+    L_zz_inv_T: jax.Array  # (M, M) lower Cholesky of K_zz
+    alpha_mean: jax.Array  # (M, Q) = L_zz^{-T} @ m_u
+    W_cov: jax.Array  # (M, M) = L_zz^{-T} @ L_var
+    noise_var: jax.Array  # (Q,)
     scale_mean: tuple[float, ...] = static_field(())
     scale_std: tuple[float, ...] = static_field(())
 
@@ -959,8 +962,8 @@ class FrozenSVGPR(FrozenSurrogate):
         mu_norm = K_xz @ self.alpha_mean  # (B, Q)
 
         # 2. Predictive variance via pure parallel GEMV/GEMM (zero solve_triangular in inner loops!)
-        v_proj = K_xz @ self.L_zz_inv_T   # (B, M)
-        w_proj = K_xz @ self.W_cov        # (B, M)
+        v_proj = K_xz @ self.L_zz_inv_T  # (B, M)
+        w_proj = K_xz @ self.W_cov  # (B, M)
 
         if hasattr(self.kernel, "diag"):
             k_xx = self.kernel.diag(x_2d)
@@ -994,6 +997,7 @@ class FrozenSVGPR(FrozenSurrogate):
             deriv = jax.vmap(jax.jacrev(lambda xi: self._predict_mean_var(xi[None, :])[0][0]))(x_2d)
 
         return SurrogateEvaluation(mean=mu, variance=var, derivative=deriv)
+
 
 class SVGPR(Surrogate):
     name: str | None = "SVGPR"
@@ -1085,9 +1089,7 @@ class SVGPR(Surrogate):
             LV_32 = jnp.matmul(L_var_32.T, V_32, precision=jax.lax.Precision.HIGHEST)
             var_ind = jnp.sum(LV_32.astype(x.dtype) ** 2, axis=0)
         else:
-            LV_32 = jnp.einsum(
-                "qij,ib->qjb", L_var_32, V_32, precision=jax.lax.Precision.HIGHEST
-            )
+            LV_32 = jnp.einsum("qij,ib->qjb", L_var_32, V_32, precision=jax.lax.Precision.HIGHEST)
             var_ind = jnp.sum(LV_32.astype(x.dtype) ** 2, axis=1).T
 
         v_norm_sq = jnp.sum(V_32.astype(x.dtype) ** 2, axis=0)
@@ -1100,10 +1102,13 @@ class SVGPR(Surrogate):
         else:
             var = jnp.maximum(k_xx - v_norm_sq, 0.0) + var_ind + noise_var
             if means.ndim == 2 and noise_var.ndim >= 1 and var.ndim == 1:
-                var = var[:, None] if (self._noise_variance.ndim >= 1 and self._noise_variance.shape[0] == means.shape[1]) else var
+                var = (
+                    var[:, None]
+                    if (self._noise_variance.ndim >= 1 and self._noise_variance.shape[0] == means.shape[1])
+                    else var
+                )
 
         return means, var
-
 
     def _eval_mean(self, x: jax.Array) -> jax.Array:
         """Evaluate mean_surrogate safely for either 1D (D,) or 2D (B, D) inputs."""
@@ -1183,9 +1188,9 @@ class SVGPR(Surrogate):
         return train_model(self, train_data=data, loss_fn=loss_fn, learning_rate=learning_rate, epochs=epochs, **kwargs)
 
     def fit_closed_form(
-            self,
-            data,
-            noise_std_norm: float = 0.20,
+        self,
+        data,
+        noise_std_norm: float = 0.20,
     ):
         """
         Single-pass streaming Titsias closed-form variational solve for fixed Z and kernel.
@@ -1254,9 +1259,7 @@ class SVGPR(Surrogate):
         A_inv = jax.scipy.linalg.cho_solve((L_A, True), jnp.eye(M, dtype=jnp.float64))
         A_inv = 0.5 * (A_inv + A_inv.T) + 1e-12 * jnp.eye(M, dtype=jnp.float64)
         L_var_star = jax.scipy.linalg.cholesky(A_inv, lower=True)
-        var_cov_param = jnp.tril(L_var_star, k=-1) + jnp.diag(
-            jnp.log(jnp.maximum(jnp.diag(L_var_star), 1e-12))
-        )
+        var_cov_param = jnp.tril(L_var_star, k=-1) + jnp.diag(jnp.log(jnp.maximum(jnp.diag(L_var_star), 1e-12)))
 
         log_noise_var = jnp.full_like(self._noise_variance, jnp.log(sig2))
 
@@ -1267,9 +1270,9 @@ class SVGPR(Surrogate):
                 ("_variational_cov", var_cov_param.astype(self._variational_cov.dtype)),
                 ("_noise_variance", log_noise_var),
                 ("scale_mean", tuple(float(v) for v in np.asarray(s_mean).ravel())),
-                ("scale_std", tuple(float(v) for v in np.asarray(s_std).ravel()))
+                ("scale_std", tuple(float(v) for v in np.asarray(s_std).ravel())),
             ),
-            update_static=True
+            update_static=True,
         )
 
     def freeze(self) -> FrozenSVGPR:
@@ -1307,6 +1310,7 @@ class SVGPR(Surrogate):
             scale_mean=self.scale_mean,
             scale_std=self.scale_std,
         )
+
 
 class MAPSGPR(Surrogate):
     name: str | None = "MAPSGPR"

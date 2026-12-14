@@ -20,7 +20,6 @@ class Kernel(Module):
         """Returns the learnable hyperparameters of the kernel."""
         pass
 
-
     # --- Operator Overloading for Composition ---
     def __add__(self, other: "Kernel") -> "Kernel":
         return SumKernel(k1=self, k2=other)
@@ -208,9 +207,7 @@ class Matern52Kernel(Kernel):
             r = jnp.sqrt(jnp.sum(diff**2) + 1e-8)
             sqrt5_r = jnp.sqrt(5.0) * r
             return (
-                jnp.exp(jnp.atleast_1d(self.variance)[0])
-                * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2))
-                * jnp.exp(-sqrt5_r)
+                jnp.exp(jnp.atleast_1d(self.variance)[0]) * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2)) * jnp.exp(-sqrt5_r)
             )
 
         # 2D matrix GEMM path: promotes (D,) -> (1, D) if mixed 1D/2D, then squeezes back
@@ -222,18 +219,10 @@ class Matern52Kernel(Kernel):
         s1 = (X1 - shift) * inv_ell[None, :]
         s2 = (X2 - shift) * inv_ell[None, :]
 
-        sq_dist = (
-            jnp.sum(s1**2, axis=-1)[:, None]
-            + jnp.sum(s2**2, axis=-1)[None, :]
-            - 2.0 * (s1 @ s2.T)
-        )
+        sq_dist = jnp.sum(s1**2, axis=-1)[:, None] + jnp.sum(s2**2, axis=-1)[None, :] - 2.0 * (s1 @ s2.T)
         r = jnp.sqrt(jnp.maximum(sq_dist, 0.0) + 1e-8)
         sqrt5_r = jnp.sqrt(5.0) * r
-        K = (
-            jnp.exp(jnp.atleast_1d(self.variance)[0])
-            * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2))
-            * jnp.exp(-sqrt5_r)
-        )
+        K = jnp.exp(jnp.atleast_1d(self.variance)[0]) * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2)) * jnp.exp(-sqrt5_r)
 
         if x1_1d:
             return K[0, :]

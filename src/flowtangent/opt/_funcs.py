@@ -108,6 +108,7 @@ def quadratic_penalty(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwarg
     viol_upper = jnp.maximum(0.0, x - bounds[1])
     return jnp.sum(viol_lower**2 + viol_upper**2)
 
+
 @register_penalty("linear_penalty")
 def linear_penalty(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwargs) -> jax.Array:
     r"""Sum absolute violations of lower and upper bounds.
@@ -375,6 +376,7 @@ def entropy_trust(variances: jax.Array, max_variance: float = 1.0, **kwargs) -> 
     max_entropy = 0.5 * jnp.log(2 * jnp.pi * jnp.e * max_variance)
     return jnp.clip(1.0 - (entropy / max_entropy), 0.0, 1.0)
 
+
 @register_trust("wall_trust")
 def wall_trust(
     variances: jax.Array,
@@ -402,6 +404,7 @@ def wall_trust(
     log_t = -k * (u_eff**2) / denom
 
     return jnp.where(u_eff >= 1.0, 0.0, jnp.exp(jnp.clip(log_t, -80.0, 0.0)))
+
 
 @register_trust("hinge_trust")
 def hinge_trust(

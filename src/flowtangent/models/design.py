@@ -33,7 +33,6 @@ class Parameter(Module):
     trust_kwargs: dict[str, Any] = static_field(dict)
     prior_scale: float = static_field(1.0)
 
-
     transform_sources: tuple[str, ...] = static_field(())
 
     def __post_init__(self):
@@ -114,19 +113,21 @@ class Parameter(Module):
         t_val = self.evaluate_trust(variance)
         return jnp.where(t_val > 0.0, jnp.log(jnp.maximum(t_val, 1e-30)), -jnp.inf)
 
+
 class RequirementEvaluation(Module):
     """Payload returned by a Requirement's evaluate method."""
 
     met: jax.Array
-    residual: jax.Array         # Positive = margin of safety, Negative = violation
-    penalty: jax.Array          # Non-negative cost in [0, +inf) from penalty function
-    log_potential: jax.Array    # Solver potential function in (-inf, 0] (-penalty or weight * log_ll)
+    residual: jax.Array  # Positive = margin of safety, Negative = violation
+    penalty: jax.Array  # Non-negative cost in [0, +inf) from penalty function
+    log_potential: jax.Array  # Solver potential function in (-inf, 0] (-penalty or weight * log_ll)
 
     probability: Optional[jax.Array] = None
     log_likelihood: Optional[jax.Array] = None
 
     derivatives: Optional[jax.Array] = None
     derivatives_ll: Optional[jax.Array] = None
+
 
 class Requirement(Parameter):
     """
@@ -144,7 +145,7 @@ class Requirement(Parameter):
     penalty_fn: str | Callable = static_field("quadratic_penalty")
     penalty_weight: float = static_field(1.0)
     penalty_kwargs: dict[str, Any] = static_field(dict)
-    risk_factor: float = static_field(0.0)      # Number of std's to shift evaluated value down
+    risk_factor: float = static_field(0.0)  # Number of std's to shift evaluated value down
 
     # Optional custom CDF override; defaults to tail-safe `gaussian_interval_logprob` when None
     error_cdf: Optional[Callable] = method_field(None)
@@ -156,11 +157,7 @@ class Requirement(Parameter):
             raise ValueError(
                 f"Requirement '{self.name}' cannot specify `eq_bound` alongside `lower_bound`/`upper_bound`."
             )
-        if (
-            self.lower_bound is not None
-            and self.upper_bound is not None
-            and self.lower_bound > self.upper_bound
-        ):
+        if self.lower_bound is not None and self.upper_bound is not None and self.lower_bound > self.upper_bound:
             raise ValueError(
                 f"Requirement '{self.name}' has lower_bound ({self.lower_bound}) > upper_bound ({self.upper_bound})."
             )
@@ -180,9 +177,7 @@ class Requirement(Parameter):
 
     @property
     def is_hard(self) -> bool:
-        return self.penalty_fn == "infinite_penalty" or self.penalty_fn is getattr(
-            opt_funcs, "infinite_penalty", None
-        )
+        return self.penalty_fn == "infinite_penalty" or self.penalty_fn is getattr(opt_funcs, "infinite_penalty", None)
 
     def _effective_bounds(self, dtype) -> tuple[jax.Array, jax.Array]:
         """Constructs (lower, upper) tuple expanded by tolerance for `@register_penalty` functions."""
@@ -257,9 +252,7 @@ class Requirement(Parameter):
 
         # Pass risk-shifted bounds `(lo_eff + risk_shift, hi_eff - risk_shift)` directly into FT's penalty_fn!
         pen_fn = self._resolve_penalty_fn()
-        penalty = self.penalty_weight * pen_fn(
-            val, (lo_eff + risk_shift, hi_eff - risk_shift), **self.penalty_kwargs
-        )
+        penalty = self.penalty_weight * pen_fn(val, (lo_eff + risk_shift, hi_eff - risk_shift), **self.penalty_kwargs)
         det_log_potential = -penalty
 
         # 4. Probabilistic Evaluation (when uncertain outputs participate)
@@ -304,6 +297,7 @@ class Requirement(Parameter):
             log_likelihood=log_ll,
         )
 
+
 class LatentBijector(Module):
     r"""
     Applies requirement constraints to condition design spaces
@@ -317,9 +311,9 @@ class LatentBijector(Module):
     fixed_indices: tuple[int, ...] = static_field(())
     soft_requirement_names: tuple[str, ...] = static_field(())
 
-    fixed_values: jax.Array   # (D,) template carrying clamped values at fixed_indices
-    lower: jax.Array          # (D,) -inf where unbounded below
-    upper: jax.Array          # (D,) +inf where unbounded above
+    fixed_values: jax.Array  # (D,) template carrying clamped values at fixed_indices
+    lower: jax.Array  # (D,) -inf where unbounded below
+    upper: jax.Array  # (D,) +inf where unbounded above
 
     @property
     def free_dim(self) -> int:
@@ -397,6 +391,7 @@ class LatentBijector(Module):
         u_hi = jnp.where(d_hi > 20.0, d_hi, jnp.log(jnp.expm1(d_hi)))
 
         return jnp.where(has_both, u_both, jnp.where(only_lo, u_lo, jnp.where(only_hi, u_hi, z)))
+
 
 class DesignSpace(Module):
     """
@@ -790,8 +785,7 @@ class DesignSpace(Module):
             for k, v in initial_values.items():
                 if k not in init_inputs:
                     raise KeyError(
-                        f"Unknown input parameter '{k}' in `initial_values`. "
-                        f"Valid inputs: {list(init_inputs.keys())}"
+                        f"Unknown input parameter '{k}' in `initial_values`. Valid inputs: {list(init_inputs.keys())}"
                     )
                 ref_leaf = jnp.asarray(init_inputs[k])
                 v_arr = jnp.asarray(v, dtype=ref_leaf.dtype)
@@ -820,9 +814,7 @@ class DesignSpace(Module):
                     free_axes.add(axis_map[name][0])
             # If user passed a coupled primal block name (e.g. "y_upper" / "airfoil"), free non-separable PCA axes
             separable_axes = {v[0] for k, v in axis_map.items() if not k.startswith("z_")}
-            non_sep_input_names = {
-                str(p.name) for p in self.inputs if str(p.name) not in axis_map
-            }
+            non_sep_input_names = {str(p.name) for p in self.inputs if str(p.name) not in axis_map}
             if opt_set & non_sep_input_names:
                 free_axes.update(set(range(D)) - separable_axes)
             fixed_latent = {k: float(x0[k]) for k in range(D) if k not in free_axes}
@@ -986,7 +978,7 @@ class DesignSpace(Module):
         self,
         extra_requirements: Sequence[Requirement] = (),
         fixed_latent: Optional[dict[int, float]] = None,
-        latent_bounds: Optional[float | jax.Array | tuple[jax.Array, jax.Array]] = None
+        latent_bounds: Optional[float | jax.Array | tuple[jax.Array, jax.Array]] = None,
     ) -> LatentBijector:
         """
         Partitions active Requirements into:
@@ -1006,10 +998,7 @@ class DesignSpace(Module):
         for req in all_reqs:
             r_name = str(req.name)
             can_harden = (
-                req.is_hard
-                and not req._is_custom_extractor
-                and r_name not in output_names
-                and r_name in axis_map
+                req.is_hard and not req._is_custom_extractor and r_name not in output_names and r_name in axis_map
             )
 
             if not can_harden:
@@ -1034,8 +1023,16 @@ class DesignSpace(Module):
                     raise ValueError(f"Conflicting hard equality bounds on latent axis {k_ax} ('{r_name}').")
                 fixed_dict[k_ax] = z_eq
             else:
-                z_b1 = _to_z(float(req.lower_bound)) if req.lower_bound is not None else (-jnp.inf if slope > 0 else jnp.inf)
-                z_b2 = _to_z(float(req.upper_bound)) if req.upper_bound is not None else (jnp.inf if slope > 0 else -jnp.inf)
+                z_b1 = (
+                    _to_z(float(req.lower_bound))
+                    if req.lower_bound is not None
+                    else (-jnp.inf if slope > 0 else jnp.inf)
+                )
+                z_b2 = (
+                    _to_z(float(req.upper_bound))
+                    if req.upper_bound is not None
+                    else (jnp.inf if slope > 0 else -jnp.inf)
+                )
                 z_lo, z_hi = (z_b1, z_b2) if slope > 0 else (z_b2, z_b1)
 
                 lo_arr = lo_arr.at[k_ax].set(jnp.maximum(lo_arr[k_ax], z_lo))
@@ -1076,6 +1073,7 @@ class DesignSpace(Module):
             lower=lo_arr,
             upper=hi_arr,
         )
+
 
 class ActiveSpace(DesignSpace):
     """
@@ -1283,11 +1281,7 @@ class ActiveSpace(DesignSpace):
             if p_name in full_vars:
                 log_trust = log_trust + p.evaluate_log_trust(full_vars[p_name])
 
-        wanted = (
-            set(soft_req_names)
-            if soft_req_names is not None
-            else {str(r.name) for r in self.requirements}
-        )
+        wanted = set(soft_req_names) if soft_req_names is not None else {str(r.name) for r in self.requirements}
         log_reqs = jnp.array(0.0, dtype=preds.mean.dtype)
         for req in self.requirements:
             if str(req.name) in wanted:
@@ -1389,9 +1383,7 @@ class ActiveSpace(DesignSpace):
 
         # Evaluate pool in memory-safe chunks of 4,096 via JIT-compiled vmap
         batched_lp_fn = jax.jit(jax.vmap(_target_logprob_u))
-        lp_chunks = [
-            batched_lp_fn(u_pool[s : s + 4096]) for s in range(0, init_pool_size, 4096)
-        ]
+        lp_chunks = [batched_lp_fn(u_pool[s : s + 4096]) for s in range(0, init_pool_size, 4096)]
         pool_target_lp = jnp.concatenate(lp_chunks, axis=0)
 
         if not bool(jnp.any(jnp.isfinite(pool_target_lp))):

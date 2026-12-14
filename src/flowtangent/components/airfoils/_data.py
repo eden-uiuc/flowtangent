@@ -593,13 +593,28 @@ if __name__ == "__main__":
     valid_airfoils = validate_library(k=latent_dim)
 
     bw_pub = go.layout.Template(
-    layout=go.Layout(
-        plot_bgcolor="white", paper_bgcolor="white",
-        font=dict(color="black", family="Serif", size=14),
-        colorway=["black", "#444444", "#888888", "#bbbbbb"],
-        colorscale=dict(sequential=px.colors.sequential.Greys),
-        xaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
-        yaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
+        layout=go.Layout(
+            plot_bgcolor="white",
+            paper_bgcolor="white",
+            font=dict(color="black", family="Serif", size=14),
+            colorway=["black", "#444444", "#888888", "#bbbbbb"],
+            colorscale=dict(sequential=px.colors.sequential.Greys),
+            xaxis=dict(
+                gridcolor="#eeeeee",
+                zerolinecolor="black",
+                linecolor="black",
+                mirror=True,
+                ticks="outside",
+                showline=True,
+            ),
+            yaxis=dict(
+                gridcolor="#eeeeee",
+                zerolinecolor="black",
+                linecolor="black",
+                mirror=True,
+                ticks="outside",
+                showline=True,
+            ),
         )
     )
     pio.templates.default = bw_pub
@@ -658,38 +673,51 @@ if __name__ == "__main__":
         # Bar chart for individual variance
         fig1.add_trace(
             go.Bar(x=x_components, y=var_explained[:k], name="Variance per Dimension", marker_color="#cccccc"),
-            secondary_y=False
+            secondary_y=False,
         )
 
         # Line chart for cumulative variance
         fig1.add_trace(
-            go.Scatter(x=x_components, y=cum_var[:k], mode="lines+markers", name="Cumulative Variance",
-                    line=dict(color="black", width=2), marker=dict(size=6, color="black")),
-            secondary_y=True
+            go.Scatter(
+                x=x_components,
+                y=cum_var[:k],
+                mode="lines+markers",
+                name="Cumulative Variance",
+                line=dict(color="black", width=2),
+                marker=dict(size=6, color="black"),
+            ),
+            secondary_y=True,
         )
 
         # Callout at dimension 16
-        cum_var_16 = cum_var[15] # 0-indexed
+        cum_var_16 = cum_var[15]  # 0-indexed
         fig1.add_vline(x=16, line_width=1.5, line_dash="dash", line_color="#444444")
 
         fig1.add_annotation(
-            x=16, y=cum_var_16,
-            xref="x", yref="y2",
+            x=16,
+            y=cum_var_16,
+            xref="x",
+            yref="y2",
             text=f"<b>Dim 16:</b> {cum_var_16:.1f}% Variance Captured",
-            showarrow=True, arrowhead=2, ax=-20, ay=30,
-            bgcolor="rgba(255, 255, 255, 0.9)", bordercolor="black", borderwidth=1
+            showarrow=True,
+            arrowhead=2,
+            ax=-20,
+            ay=30,
+            bgcolor="rgba(255, 255, 255, 0.9)",
+            bordercolor="black",
+            borderwidth=1,
         )
 
         fig1.update_layout(
             # title=dict(text="Latent Space Principal Component Variance", x=0.5, xanchor='center'),
-            xaxis=dict(title="Principal Component Index", tickmode='linear', tick0=1, dtick=2),
-            legend=dict(x=0.5, y=-0.2, xanchor='center', yanchor='top', orientation="h"),
+            xaxis=dict(title="Principal Component Index", tickmode="linear", tick0=1, dtick=2),
+            legend=dict(x=0.5, y=-0.2, xanchor="center", yanchor="top", orientation="h"),
             margin=dict(l=60, r=60, t=50, b=60),
-            width=600, height=600
+            width=600,
+            height=600,
         )
         fig1.update_yaxes(title_text="Explained Variance (%)", secondary_y=False)
         fig1.update_yaxes(title_text="Cumulative Variance (%)", secondary_y=True, range=[0, 105])
-
 
         # ==========================================
         # Plot 2: 2D Scatter with Latent Void
@@ -728,45 +756,72 @@ if __name__ == "__main__":
         fig2 = go.Figure()
 
         # Plot the projected dataset
-        fig2.add_trace(go.Scatter(
-            x=proj_x, y=proj_y, mode="markers",
-            marker=dict(size=5, color="rgba(0,0,0,0.2)"), name="Valid Airfoils"
-        ))
+        fig2.add_trace(
+            go.Scatter(
+                x=proj_x, y=proj_y, mode="markers", marker=dict(size=5, color="rgba(0,0,0,0.2)"), name="Valid Airfoils"
+            )
+        )
 
         # Highlight the nearest neighbor on the boundary
-        fig2.add_trace(go.Scatter(
-            x=[nn_x], y=[nn_y], mode="markers",
-            marker=dict(size=7, color="#888888", symbol="circle"), name="Nearest Neighbor"
-        ))
+        fig2.add_trace(
+            go.Scatter(
+                x=[nn_x],
+                y=[nn_y],
+                mode="markers",
+                marker=dict(size=7, color="#888888", symbol="circle"),
+                name="Nearest Neighbor",
+            )
+        )
 
         # Highlight the isolated airfoil
-        fig2.add_trace(go.Scatter(
-            x=[iso_x], y=[iso_y], mode="markers",
-            marker=dict(size=8, color="black", symbol="x"), name="Griffiths 30% Suction"
-        ))
+        fig2.add_trace(
+            go.Scatter(
+                x=[iso_x],
+                y=[iso_y],
+                mode="markers",
+                marker=dict(size=8, color="black", symbol="x"),
+                name="Griffiths 30% Suction",
+            )
+        )
 
         # Draw the void radius circle (now accurate in this 2D slice)
         fig2.add_shape(
-            type="circle", xref="x", yref="y",
-            x0=iso_x - max_void, y0=iso_y - max_void,
-            x1=iso_x + max_void, y1=iso_y + max_void,
-            line_color="black", line_dash="dash", line_width=1.5,
-            fillcolor="rgba(0,0,0,0.05)"
+            type="circle",
+            xref="x",
+            yref="y",
+            x0=iso_x - max_void,
+            y0=iso_y - max_void,
+            x1=iso_x + max_void,
+            y1=iso_y + max_void,
+            line_color="black",
+            line_dash="dash",
+            line_width=1.5,
+            fillcolor="rgba(0,0,0,0.05)",
         )
 
         # Annotation pointing to the void radius
         fig2.add_annotation(
-            x=iso_x + (max_void * 0.7), y=iso_y + (max_void * 0.7),
+            x=iso_x + (max_void * 0.7),
+            y=iso_y + (max_void * 0.7),
             text=f"Max Void<br>(r={max_void:.2f})",
-            showarrow=True, arrowhead=2, ax=40, ay=-40
+            showarrow=True,
+            arrowhead=2,
+            ax=40,
+            ay=-40,
         )
 
         # NEW: Callout pointing directly to the isolated Griffiths airfoil
         fig2.add_annotation(
-            x=iso_x, y=iso_y,
+            x=iso_x,
+            y=iso_y,
             text="<b>Griffith 30% Suction</b>",
-            showarrow=True, arrowhead=2, ax=-70, ay=-30,
-            bgcolor="rgba(255, 255, 255, 0.9)", bordercolor="black", borderwidth=1
+            showarrow=True,
+            arrowhead=2,
+            ax=-70,
+            ay=-30,
+            bgcolor="rgba(255, 255, 255, 0.9)",
+            bordercolor="black",
+            borderwidth=1,
         )
 
         fig2.update_layout(
@@ -774,26 +829,25 @@ if __name__ == "__main__":
             # title=dict(text="Latent Void Projection (Cross-Section along Isolation Vector)", x=0.5, xanchor='center'),
             xaxis_title="Isolation Vector ($u_1$)",
             yaxis_title="Orthogonal Vector ($u_2$)",
-            yaxis=dict(scaleanchor="x", scaleratio=1), # Locks 1:1 aspect ratio
+            yaxis=dict(scaleanchor="x", scaleratio=1),  # Locks 1:1 aspect ratio
             margin=dict(l=60, r=20, t=50, b=60),
-            width=600, height=600
+            width=600,
+            height=600,
         )
 
         # Preview
         fig1.show()
         fig2.show()
 
-        fig1.write_image(Path(__file__).resolve().parent/"pca_variance.pdf")
-        fig2.write_image(Path(__file__).resolve().parent/"latent_void_scatter.pdf")
+        fig1.write_image(Path(__file__).resolve().parent / "pca_variance.pdf")
+        fig2.write_image(Path(__file__).resolve().parent / "latent_void_scatter.pdf")
 
         return nearest_neighbor_dists, max_void
-
 
     # kept_dict, pruned_dict = regularize_design_space(valid_airfoils)
     # X_airfoils = evaluate_naca_overlap(kept_dict, k=latent_dim)
 
     # nearest_neighbor_dists, max_void = calculate_and_plot_latent_voids(valid_airfoils, 16)
-
 
     # ==========================================
     # 1. Compute Function (Run once, takes ~10 mins)
@@ -849,7 +903,6 @@ if __name__ == "__main__":
 
         return pruned_dict, worst_airfoil, history
 
-
     # ==========================================
     # 2. Plotting Function (Run instantly for tweaking)
     # ==========================================
@@ -859,26 +912,39 @@ if __name__ == "__main__":
         """
         bw_pub = go.layout.Template(
             layout=go.Layout(
-                plot_bgcolor="white", paper_bgcolor="white",
+                plot_bgcolor="white",
+                paper_bgcolor="white",
                 font=dict(color="black", family="Serif", size=14),
                 colorway=["black", "#444444", "#888888", "#bbbbbb"],
                 colorscale=dict(sequential=px.colors.sequential.Greys),
-                xaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
-                yaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
+                xaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
+                yaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
             )
         )
         pio.templates.default = bw_pub
 
         fig = make_subplots(
-            rows=2, cols=1,
-            subplot_titles=(
-                "Max Geometric Void (Mahalanobis)",
-                "Space Convergence (ARD Kernel Confidence)"
-            ),
-            vertical_spacing=0.15
+            rows=2,
+            cols=1,
+            subplot_titles=("Max Geometric Void (Mahalanobis)", "Space Convergence (ARD Kernel Confidence)"),
+            vertical_spacing=0.15,
         )
 
-        fig=go.Figure()
+        fig = go.Figure()
 
         x_axis = history["n_airfoils"]
 
@@ -891,26 +957,42 @@ if __name__ == "__main__":
 
         # Panel 1: The Raw Geometric Void
         fig.add_trace(
-            go.Scatter(x=x_axis, y=history["max_void_mah"], mode="lines", name="Raw Distance", line=dict(color="black", width=2)),
+            go.Scatter(
+                x=x_axis,
+                y=history["max_void_mah"],
+                mode="lines",
+                name="Raw Distance",
+                line=dict(color="black", width=2),
+            ),
             # row=1, col=1
         )
 
         fig.add_annotation(
-            x=n_0, y=void_0, text=f"<b>Initial Dataset</b><br>Max Void: {void_0:.2f} ({sig_0:.1f}σ)",
-            showarrow=True, arrowhead=2, ax=70, ay=-30, #row=1, col=1
+            x=n_0,
+            y=void_0,
+            text=f"<b>Initial Dataset</b><br>Max Void: {void_0:.2f} ({sig_0:.1f}σ)",
+            showarrow=True,
+            arrowhead=2,
+            ax=70,
+            ay=-30,  # row=1, col=1
         )
         fig.add_annotation(
-            x=n_250, y=void_250, text=f"<b>Breakpoint (1400 Airfoils)</b><br>Max Void: {void_250:.2f} ({sig_250:.1f}σ)",
-            showarrow=True, arrowhead=2, ax=-90, ay=-160,# row=1, col=1
+            x=n_250,
+            y=void_250,
+            text=f"<b>Breakpoint (1400 Airfoils)</b><br>Max Void: {void_250:.2f} ({sig_250:.1f}σ)",
+            showarrow=True,
+            arrowhead=2,
+            ax=-90,
+            ay=-160,  # row=1, col=1
         )
-
 
         # Axis formatting
         fig.update_xaxes(title_text="Number of Airfoils Remaining", range=[1655, 1340])
         fig.update_yaxes(title_text="Raw Distance")
 
         fig.update_layout(
-            height=450, width=700,
+            height=450,
+            width=700,
             showlegend=False,
             margin=dict(l=60, r=40, t=20, b=80),
         )
@@ -944,15 +1026,30 @@ if __name__ == "__main__":
         mse_prune_np = np.array(mse_prune)
 
         bw_pub = go.layout.Template(
-                layout=go.Layout(
-                    plot_bgcolor="white", paper_bgcolor="white",
-                    font=dict(color="black", family="Serif", size=13),
-                    colorway=["black", "#444444", "#888888", "#bbbbbb"],
-                    colorscale=dict(sequential=px.colors.sequential.Greys),
-                    xaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
-                    yaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
-                )
+            layout=go.Layout(
+                plot_bgcolor="white",
+                paper_bgcolor="white",
+                font=dict(color="black", family="Serif", size=13),
+                colorway=["black", "#444444", "#888888", "#bbbbbb"],
+                colorscale=dict(sequential=px.colors.sequential.Greys),
+                xaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
+                yaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
             )
+        )
 
         pio.templates.default = bw_pub
 
@@ -966,18 +1063,20 @@ if __name__ == "__main__":
 
         fig1.add_trace(
             go.Scatter(
-                x=np.array(Z_keep[:, 0]), y=np.array(Z_keep[:, 1]),
+                x=np.array(Z_keep[:, 0]),
+                y=np.array(Z_keep[:, 1]),
                 mode="markers",
                 marker=dict(size=4, color="rgba(0, 0, 0, 0.4)"),
-                name=f"Kept Core ({len(kept_dict)})"
+                name=f"Kept Core ({len(kept_dict)})",
             )
         )
         fig1.add_trace(
             go.Scatter(
-                x=np.array(Z_prune[:, 0]), y=np.array(Z_prune[:, 1]),
+                x=np.array(Z_prune[:, 0]),
+                y=np.array(Z_prune[:, 1]),
                 mode="markers",
                 marker=dict(size=6, color="#888888", symbol="x"),
-                name=f"Pruned OOD ({len(pruned_dict)})"
+                name=f"Pruned OOD ({len(pruned_dict)})",
             )
         )
 
@@ -985,9 +1084,10 @@ if __name__ == "__main__":
             # title=dict(text="Latent Space Distribution (PC1 vs PC2)", x=0.5, xanchor='center'),
             xaxis_title="Principal Component 1",
             yaxis_title="Principal Component 2",
-            height=500, width=500,
+            height=500,
+            width=500,
             margin=dict(l=60, r=20, t=60, b=60),
-            legend=dict(x=0.02, y=0.98, bgcolor="rgba(255, 255, 255, 0.8)", bordercolor="black", borderwidth=1)
+            legend=dict(x=0.02, y=0.98, bgcolor="rgba(255, 255, 255, 0.8)", bordercolor="black", borderwidth=1),
         )
 
         # ==========================================
@@ -1000,29 +1100,36 @@ if __name__ == "__main__":
                 x=mse_prune_np,
                 nbinsx=40,
                 marker=dict(color="#cccccc", line=dict(color="black", width=1)),
-                name="Pruned Airfoils"
+                name="Pruned Airfoils",
             )
         )
 
         # Add Vertical Lines for Median and 95th Percentile
         fig2.add_vline(
-            x=median_mse, line_dash="dash", line_color="black", line_width=2,
+            x=median_mse,
+            line_dash="dash",
+            line_color="black",
+            line_width=2,
             annotation_text=f"Median:<br>{median_mse:.2e}",
-            annotation_position="top right"
+            annotation_position="top right",
         )
         fig2.add_vline(
-            x=p95_mse, line_dash="dot", line_color="#444444", line_width=2,
+            x=p95_mse,
+            line_dash="dot",
+            line_color="#444444",
+            line_width=2,
             annotation_text=f"95th Pctl:<br>{p95_mse:.2e}",
-            annotation_position="top right"
+            annotation_position="top right",
         )
 
         fig2.update_layout(
             # title=dict(text="Out-of-Distribution Reconstruction Error", x=0.5, xanchor='center'),
             xaxis_title="Mean Squared Error (MSE)",
             yaxis_title="Frequency",
-            height=500, width=500,
+            height=500,
+            width=500,
             margin=dict(l=60, r=20, t=60, b=60),
-            showlegend=False
+            showlegend=False,
         )
 
         # Enforce scientific notation on the MSE axis
@@ -1095,7 +1202,7 @@ if __name__ == "__main__":
             "basis": np.array(Vt_kept[:k]),
             "singular_values": np.array(S_kept[:k]),
             "latent_scores": np.array(Z_kept),
-            "kept_names": kept_names
+            "kept_names": kept_names,
         }
 
         # ==========================================
@@ -1103,12 +1210,27 @@ if __name__ == "__main__":
         # ==========================================
         bw_pub = go.layout.Template(
             layout=go.Layout(
-                plot_bgcolor="white", paper_bgcolor="white",
+                plot_bgcolor="white",
+                paper_bgcolor="white",
                 font=dict(color="black", family="Serif", size=14),
                 colorway=["black", "#444444", "#888888", "#bbbbbb"],
                 colorscale=dict(sequential=px.colors.sequential.Greys),
-                xaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
-                yaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
+                xaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
+                yaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
             )
         )
         pio.templates.default = bw_pub
@@ -1119,48 +1241,76 @@ if __name__ == "__main__":
         fig1 = go.Figure()
 
         # All pruned airfoils
-        fig1.add_trace(go.Scatter(
-            x=proj_x, y=proj_y, mode="markers",
-            marker=dict(size=5, color="rgba(0,0,0,0.2)"), name="Pruned Core Airfoils"
-        ))
+        fig1.add_trace(
+            go.Scatter(
+                x=proj_x,
+                y=proj_y,
+                mode="markers",
+                marker=dict(size=5, color="rgba(0,0,0,0.2)"),
+                name="Pruned Core Airfoils",
+            )
+        )
 
         # Highlight Nearest Neighbor
-        fig1.add_trace(go.Scatter(
-            x=[nn_x], y=[nn_y], mode="markers",
-            marker=dict(size=7, color="#888888", symbol="circle"), name="Nearest Neighbor"
-        ))
+        fig1.add_trace(
+            go.Scatter(
+                x=[nn_x],
+                y=[nn_y],
+                mode="markers",
+                marker=dict(size=7, color="#888888", symbol="circle"),
+                name="Nearest Neighbor",
+            )
+        )
 
         # Highlight the New Isolated Airfoil
-        fig1.add_trace(go.Scatter(
-            x=[iso_x], y=[iso_y], mode="markers",
-            marker=dict(size=8, color="black", symbol="x"), name=f"Target ({kept_names[isolated_idx]})"
-        ))
+        fig1.add_trace(
+            go.Scatter(
+                x=[iso_x],
+                y=[iso_y],
+                mode="markers",
+                marker=dict(size=8, color="black", symbol="x"),
+                name=f"Target ({kept_names[isolated_idx]})",
+            )
+        )
 
         # Draw the newly reduced void radius circle
         fig1.add_shape(
-            type="circle", xref="x", yref="y",
-            x0=iso_x - max_void_kept, y0=iso_y - max_void_kept,
-            x1=iso_x + max_void_kept, y1=iso_y + max_void_kept,
-            line_color="black", line_dash="dash", line_width=1.5,
-            fillcolor="rgba(0,0,0,0.05)"
+            type="circle",
+            xref="x",
+            yref="y",
+            x0=iso_x - max_void_kept,
+            y0=iso_y - max_void_kept,
+            x1=iso_x + max_void_kept,
+            y1=iso_y + max_void_kept,
+            line_color="black",
+            line_dash="dash",
+            line_width=1.5,
+            fillcolor="rgba(0,0,0,0.05)",
         )
 
         # Text callout contrasting the before/after
         fig1.add_annotation(
-            x=iso_x + (max_void_kept * 0.7), y=iso_y + (max_void_kept * 0.7),
+            x=iso_x + (max_void_kept * 0.7),
+            y=iso_y + (max_void_kept * 0.7),
             text=f"<b>Refined Void</b><br>r = {max_void_kept:.2f}<br><i>(Reduced from {original_void:.2f})</i>",
-            showarrow=True, arrowhead=2, ax=60, ay=-50,
-            bgcolor="rgba(255, 255, 255, 0.9)", bordercolor="black", borderwidth=1
+            showarrow=True,
+            arrowhead=2,
+            ax=60,
+            ay=-50,
+            bgcolor="rgba(255, 255, 255, 0.9)",
+            bordercolor="black",
+            borderwidth=1,
         )
 
         fig1.update_layout(
             # title=dict(text="Validation of Latent Space Density (Post-Pruning Cross-Section)", x=0.5, xanchor='center'),
             xaxis_title="Isolation Vector ($u_1$)",
             yaxis_title="Orthogonal Vector ($u_2$)",
-            yaxis=dict(scaleanchor="x", scaleratio=1), # Lock 1:1 ratio so the circle renders perfectly
+            yaxis=dict(scaleanchor="x", scaleratio=1),  # Lock 1:1 ratio so the circle renders perfectly
             margin=dict(l=60, r=40, t=60, b=60),
-            width=600, height=600,
-            legend=dict(yanchor="top", y=0.98, xanchor="left", x=0.02, bgcolor="rgba(255,255,255,0.8)")
+            width=600,
+            height=600,
+            legend=dict(yanchor="top", y=0.98, xanchor="left", x=0.02, bgcolor="rgba(255,255,255,0.8)"),
         )
         fig1.show()
         fig1.write_image("refined_pca_rotation.pdf")
@@ -1173,9 +1323,11 @@ if __name__ == "__main__":
         x_wrap = np.concatenate([x_coords, x_coords[::-1]])
 
         fig2 = make_subplots(
-            rows=4, cols=4,
-            subplot_titles=[f"PC {i+1}" for i in range(16)],
-            horizontal_spacing=0.03, vertical_spacing=0.06
+            rows=4,
+            cols=4,
+            subplot_titles=[f"PC {i + 1}" for i in range(16)],
+            horizontal_spacing=0.03,
+            vertical_spacing=0.06,
         )
 
         for i in range(16):
@@ -1187,11 +1339,18 @@ if __name__ == "__main__":
             y_wrap = np.concatenate([mode[:half_idx], mode[half_idx:][::-1]])
 
             # Plot the pure mode
-            fig2.add_trace(go.Scatter(
-                x=x_wrap, y=y_wrap, mode="lines",
-                line=dict(color="black", width=1.5),
-                fill='toself', fillcolor='rgba(0,0,0,0.05)'
-            ), row=row, col=col)
+            fig2.add_trace(
+                go.Scatter(
+                    x=x_wrap,
+                    y=y_wrap,
+                    mode="lines",
+                    line=dict(color="black", width=1.5),
+                    fill="toself",
+                    fillcolor="rgba(0,0,0,0.05)",
+                ),
+                row=row,
+                col=col,
+            )
 
             # Add a zero-line for reference
             fig2.add_hline(y=0, line_width=1, line_dash="dash", line_color="#cccccc", row=row, col=col)
@@ -1199,16 +1358,22 @@ if __name__ == "__main__":
             # Clean up axes for the grid
             fig2.update_xaxes(showticklabels=False, showgrid=False, zeroline=False, row=row, col=col)
             fig2.update_yaxes(
-                showticklabels=False, showgrid=False, zeroline=False,
-                scaleanchor=f"x{i+1}", scaleratio=1, range=[-0.15, 0.15],
-                row=row, col=col
+                showticklabels=False,
+                showgrid=False,
+                zeroline=False,
+                scaleanchor=f"x{i + 1}",
+                scaleratio=1,
+                range=[-0.15, 0.15],
+                row=row,
+                col=col,
             )
 
         fig2.update_layout(
             # title=dict(text="The Pure 16 Generative Eigenfoils (Principal Modes of Variation)", x=0.5, xanchor='center'),
-            height=800, width=900,
+            height=800,
+            width=900,
             margin=dict(l=40, r=40, t=80, b=40),
-            showlegend=False
+            showlegend=False,
         )
         fig2.show()
         fig2.write_image("eigenfoils.pdf")
@@ -1254,43 +1419,60 @@ if __name__ == "__main__":
         # ==========================================
         bw_pub = go.layout.Template(
             layout=go.Layout(
-                plot_bgcolor="white", paper_bgcolor="white",
+                plot_bgcolor="white",
+                paper_bgcolor="white",
                 font=dict(color="black", family="Serif", size=13),
                 colorway=["black", "#444444", "#888888", "#bbbbbb"],
                 colorscale=dict(sequential=px.colors.sequential.Greys),
-                xaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
-                yaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
+                xaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
+                yaxis=dict(
+                    gridcolor="#eeeeee",
+                    zerolinecolor="black",
+                    linecolor="black",
+                    mirror=True,
+                    ticks="outside",
+                    showline=True,
+                ),
             )
         )
         pio.templates.default = bw_pub
 
         fig = make_subplots(
-            rows=1, cols=2,
-            subplot_titles=(
-                "Latent Space Distribution (PC1 vs PC2)",
-                "Out-of-Distribution Reconstruction Error"
-            ),
-            horizontal_spacing=0.1
+            rows=1,
+            cols=2,
+            subplot_titles=("Latent Space Distribution (PC1 vs PC2)", "Out-of-Distribution Reconstruction Error"),
+            horizontal_spacing=0.1,
         )
 
         # Panel 1: Latent Space Scatter
         fig.add_trace(
             go.Scatter(
-                x=np.array(Z_keep[:, 0]), y=np.array(Z_keep[:, 1]),
+                x=np.array(Z_keep[:, 0]),
+                y=np.array(Z_keep[:, 1]),
                 mode="markers",
                 marker=dict(size=4, color="rgba(0, 0, 0, 0.4)"),
-                name=f"Kept Core ({len(kept_dict)})"
+                name=f"Kept Core ({len(kept_dict)})",
             ),
-            row=1, col=1
+            row=1,
+            col=1,
         )
         fig.add_trace(
             go.Scatter(
-                x=np.array(Z_prune[:, 0]), y=np.array(Z_prune[:, 1]),
+                x=np.array(Z_prune[:, 0]),
+                y=np.array(Z_prune[:, 1]),
                 mode="markers",
                 marker=dict(size=6, color="#888888", symbol="x"),
-                name=f"Pruned OOD ({len(pruned_dict)})"
+                name=f"Pruned OOD ({len(pruned_dict)})",
             ),
-            row=1, col=1
+            row=1,
+            col=1,
         )
 
         # Panel 2: Reconstruction Error Histogram
@@ -1299,23 +1481,32 @@ if __name__ == "__main__":
                 x=mse_prune_np,
                 nbinsx=40,
                 marker=dict(color="#cccccc", line=dict(color="black", width=1)),
-                name="Pruned Airfoils"
+                name="Pruned Airfoils",
             ),
-            row=1, col=2
+            row=1,
+            col=2,
         )
 
         # Add Vertical Lines for Median and 95th Percentile
         fig.add_vline(
-            x=median_mse, line_dash="dash", line_color="black", line_width=2,
+            x=median_mse,
+            line_dash="dash",
+            line_color="black",
+            line_width=2,
             annotation_text=f"Median:<br>{median_mse:.2e}",
             annotation_position="top right",
-            row=1, col=2
+            row=1,
+            col=2,
         )
         fig.add_vline(
-            x=p95_mse, line_dash="dot", line_color="#444444", line_width=2,
+            x=p95_mse,
+            line_dash="dot",
+            line_color="#444444",
+            line_width=2,
             annotation_text=f"95th Pctl:<br>{p95_mse:.2e}",
             annotation_position="top right",
-            row=1, col=2
+            row=1,
+            col=2,
         )
 
         # Formatting and Layout
@@ -1327,9 +1518,10 @@ if __name__ == "__main__":
 
         fig.update_layout(
             # title=dict(text="Validation of PCA Basis on Pruned Topologies", x=0.5, xanchor='center'),
-            height=500, width=1000,
+            height=500,
+            width=1000,
             margin=dict(l=60, r=40, t=80, b=60),
-            legend=dict(x=0.02, y=0.98, bgcolor="rgba(255, 255, 255, 0.8)", bordercolor="black", borderwidth=1)
+            legend=dict(x=0.02, y=0.98, bgcolor="rgba(255, 255, 255, 0.8)", bordercolor="black", borderwidth=1),
         )
 
         fig.show()
@@ -1355,7 +1547,7 @@ if __name__ == "__main__":
 
     import json
 
-    with open(Path(__file__).resolve().parent/"kept_dict.json", "r") as f:
+    with open(Path(__file__).resolve().parent / "kept_dict.json", "r") as f:
         kept_keys = set(json.load(f))
 
     kept_dict = {k: v for k, v in valid_airfoils.items() if k in kept_keys}
@@ -1374,6 +1566,6 @@ if __name__ == "__main__":
         mu=pca_spec["mu"],
         basis=pca_spec["basis"],
         singular_values=pca_spec["singular_values"],
-        latent_scores=pca_spec["latent_scores"]
+        latent_scores=pca_spec["latent_scores"],
     )
     print("\nPipeline Complete. Manifold saved to 'final_generative_manifold_k16.npz'.")

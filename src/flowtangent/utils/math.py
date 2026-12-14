@@ -11,6 +11,7 @@ def cubic_spline_blender(x, start, end):
     y = -2.0 * eta_clamped**3 + 3.0 * eta_clamped**2
     return y
 
+
 @jax.jit
 def gaussian_interval_logprob(
     val: jax.Array,

@@ -358,7 +358,7 @@ class Dataset(Module):
                     jnp.nan if jnp.issubdtype(data.dtype, jnp.floating) else 0,
                     dtype=data.dtype,
                 )
-                full_data = full_data.at[self._indices].set(data)  #noqa: PD008
+                full_data = full_data.at[self._indices].set(data)  # noqa: PD008
 
         new_virtuals = {**self._virtual_columns, name: full_data}
         new_ds = eqx.tree_at(lambda d: d._virtual_columns, self, new_virtuals)

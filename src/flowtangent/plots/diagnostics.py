@@ -53,9 +53,7 @@ def manifold_complexity(
     if not var_names:
         raise ValueError("ManifoldComplexityReport contains no target series.")
 
-    has_c2 = report.sweep_c2 is not None and any(
-        m.n_trajectories > 0 for m in report.sweep_c2.values()
-    )
+    has_c2 = report.sweep_c2 is not None and any(m.n_trajectories > 0 for m in report.sweep_c2.values())
     n_cols = 3 if has_c2 else 2
     n_series = len(var_names)
     n_rows = 1 if overlay else n_series
@@ -351,9 +349,7 @@ def top_cliffs(
     return fig
 
 
-def calibration_curves(
-    report: CalibrationReport, theme: Optional[go.layout.Template | str] = None
-) -> go.Figure:
+def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Template | str] = None) -> go.Figure:
     """Plot reliability diagrams with shaded miscalibration area for probabilistic outputs."""
     uq_items = [(k, v) for k, v in report.outputs.items() if v.expected_props is not None]
     if not uq_items:
@@ -364,10 +360,7 @@ def calibration_curves(
 
     n_cols = min(3, len(uq_items))
     n_rows = (len(uq_items) + n_cols - 1) // n_cols
-    titles = [
-        f"{name} (Miscal. Area={m.miscal_area:.3f}, z-Var={m.z_score_variance:.2f})"
-        for name, m in uq_items
-    ]
+    titles = [f"{name} (Miscal. Area={m.miscal_area:.3f}, z-Var={m.z_score_variance:.2f})" for name, m in uq_items]
 
     fig = make_subplots(
         rows=n_rows,
@@ -456,11 +449,7 @@ def error_heatmaps(
         colors = colorscale
     else:
         tmpl_cs = getattr(resolved_theme.layout, "colorscale", None)
-        colors = (
-            tmpl_cs.sequential
-            if (tmpl_cs is not None and getattr(tmpl_cs, "sequential", None))
-            else colorscale
-        )
+        colors = tmpl_cs.sequential if (tmpl_cs is not None and getattr(tmpl_cs, "sequential", None)) else colorscale
 
     top_margin, bottom_margin = 70, 50
     row_px = 195 if show_counts else (26 * n_targets + 56)

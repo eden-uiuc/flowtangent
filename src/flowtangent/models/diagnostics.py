@@ -272,9 +272,7 @@ def compute_manifold_complexity(
         s_np = np.asarray(sweep_values, dtype=np.float64).ravel()
         g_np = np.asarray(sweep_group_ids).ravel()
         sweep_c2 = {
-            name: _compute_sweep_c2_for_target(
-                s_np, g_np, np.asarray(y_full, dtype=np.float64).ravel(), c2_lambdas
-            )
+            name: _compute_sweep_c2_for_target(s_np, g_np, np.asarray(y_full, dtype=np.float64).ravel(), c2_lambdas)
             for name, y_full in targets.items()
         }
 
@@ -407,11 +405,7 @@ def evaluate_calibration(
         raise ValueError(f"Expected {out_dim} target_names, got {len(names)}.")
 
     mean_np = np.asarray(mean_2d, dtype=np.float64)
-    std_np = (
-        np.sqrt(np.maximum(np.asarray(var_2d, dtype=np.float64), 0.0))
-        if var_2d is not None
-        else None
-    )
+    std_np = np.sqrt(np.maximum(np.asarray(var_2d, dtype=np.float64), 0.0)) if var_2d is not None else None
     y_np = np.asarray(y_2d, dtype=np.float64)
 
     rng = np.random.default_rng(0)
@@ -437,11 +431,7 @@ def evaluate_calibration(
 
         # 2. Short-circuit UQ metrics if model or channel is deterministic
         ys = std_np[:, i] if std_np is not None else None
-        is_det_channel = (
-            ys is None
-            or (ch_prob is not None and not ch_prob[i])
-            or (not np.any(ys > 1e-12))
-        )
+        is_det_channel = ys is None or (ch_prob is not None and not ch_prob[i]) or (not np.any(ys > 1e-12))
         if is_det_channel:
             results[name] = OutputCalibration(mae=mae, rmse=rmse, nrmse=nrmse, r2=r2)
             continue
@@ -488,9 +478,7 @@ def evaluate_calibration(
             obs_p[0], obs_p[-1] = 0.0, 1.0
 
             diff_p = np.abs(exp_p - obs_p)
-            nll = float(
-                np.mean(0.5 * np.log(2.0 * np.pi * safe_std**2) + 0.5 * (resid / safe_std) ** 2)
-            )
+            nll = float(np.mean(0.5 * np.log(2.0 * np.pi * safe_std**2) + 0.5 * (resid / safe_std) ** 2))
             results[name] = OutputCalibration(
                 mae=mae,
                 rmse=rmse,
@@ -510,6 +498,7 @@ def evaluate_calibration(
         outputs=results,
         backend="uncertainty-toolbox" if _HAS_UCT else "native",
     )
+
 
 def evaluate_sliced_errors(
     preds_or_surrogate,
@@ -575,9 +564,7 @@ def evaluate_sliced_errors(
         safe_counts = jnp.where(counts > 0, counts, 1.0)
 
         def _bin_mean(vals_on: jax.Array) -> jax.Array:
-            sums = jax.vmap(
-                lambda row: jnp.bincount(bin_idx, weights=row * in_range_w, length=k_intervals)
-            )(vals_on)
+            sums = jax.vmap(lambda row: jnp.bincount(bin_idx, weights=row * in_range_w, length=k_intervals))(vals_on)
             return jnp.where(counts[None, :] > 0, sums / safe_counts[None, :], jnp.nan)
 
         mae_bins = _bin_mean(abs_err_T)
@@ -586,11 +573,7 @@ def evaluate_sliced_errors(
         rel_rmse_bins = jnp.sqrt(_bin_mean(sq_rel_T))
 
         edges_np = np.asarray(edges)
-        centers_np = (
-            np.sqrt(edges_np[:-1] * edges_np[1:])
-            if is_log
-            else 0.5 * (edges_np[:-1] + edges_np[1:])
-        )
+        centers_np = np.sqrt(edges_np[:-1] * edges_np[1:]) if is_log else 0.5 * (edges_np[:-1] + edges_np[1:])
 
         slices_out[feat_name] = BinnedSlice(
             edges=edges_np,

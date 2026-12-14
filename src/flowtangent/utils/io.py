@@ -26,6 +26,7 @@ from .tree import is_equivalent
 
 try:
     import orjson
+
     _HAS_ORJSON = True
 except ImportError:
     _HAS_ORJSON = False
@@ -33,6 +34,7 @@ except ImportError:
 try:
     from safetensors import safe_open
     from safetensors.numpy import save_file as _st_save_file
+
     _HAS_SAFETENSORS = True
 except ImportError:
     _HAS_SAFETENSORS = False
@@ -128,6 +130,7 @@ def _ft_root() -> Path:
     # .parent steps up from src/flowtangent/utils to src/flowtangent
     return Path(os.path.dirname(os.path.abspath(__file__))).resolve().parent
 
+
 _DEFAULT_INSTANCE_CACHE: dict[type, tuple[bool, Any]] = {}
 _SENTINEL = object()
 _ORJSON_SAFE_DTYPES = {
@@ -144,6 +147,7 @@ _ORJSON_SAFE_DTYPES = {
     np.dtype("bool"),
 }
 _SAFETENSORS_SAFE_DTYPES = _ORJSON_SAFE_DTYPES | {np.dtype("float16")}
+
 
 def _get_cached_default(cls: type) -> tuple[bool, Any]:
     cached = _DEFAULT_INSTANCE_CACHE.get(cls)
@@ -239,30 +243,28 @@ def serialize_node(
         return {
             "__type__": "list",
             "data": [
-                serialize_node(i, _use_numpy_passthrough, _tensor_sink, f"{_path}.{idx}")
-                for idx, i in enumerate(obj)
+                serialize_node(i, _use_numpy_passthrough, _tensor_sink, f"{_path}.{idx}") for idx, i in enumerate(obj)
             ],
         }
     if isinstance(obj, tuple):
         return {
             "__type__": "tuple",
             "data": [
-                serialize_node(i, _use_numpy_passthrough, _tensor_sink, f"{_path}.{idx}")
-                for idx, i in enumerate(obj)
+                serialize_node(i, _use_numpy_passthrough, _tensor_sink, f"{_path}.{idx}") for idx, i in enumerate(obj)
             ],
         }
     if isinstance(obj, dict):
         return {
             "__type__": "dict",
             "data": {
-                k: serialize_node(v, _use_numpy_passthrough, _tensor_sink, f"{_path}.{k}")
-                for k, v in obj.items()
+                k: serialize_node(v, _use_numpy_passthrough, _tensor_sink, f"{_path}.{k}") for k, v in obj.items()
             },
         }
 
     name = getattr(obj, "name", str(obj))
     warnings.warn(f"Attempted to save '{name}' with unregistered class {type(obj).__name__}.", UserWarning)
     return {"__type__": "unknown", "data": str(obj)}
+
 
 def _resolve_registered_class(cls_name: str, module_hint: Optional[str] = None) -> type:
     """
@@ -349,6 +351,7 @@ def _resolve_registered_class(cls_name: str, module_hint: Optional[str] = None) 
                 return FLOWTANGENT_REGISTRY[cls_name]
 
     raise ValueError(f"Class '{cls_name}' is not registered in FlowTangent and cannot be loaded.")
+
 
 def deserialize_node(data: Any, _tensor_source: Optional[dict[str, jax.Array]] = None):
     """Deserializes FT modules by augmenting class defaults with data saved by serialize_node."""
@@ -478,9 +481,7 @@ def load_data(filename: str | Path, safetensors: Optional[bool] = None) -> Any:
 
     if use_st:
         if not _HAS_SAFETENSORS:
-            raise ImportError(
-                f"Loading '{file_path.name}' requires `safetensors` (`pip install safetensors`)."
-            )
+            raise ImportError(f"Loading '{file_path.name}' requires `safetensors` (`pip install safetensors`).")
 
         tensors: dict[str, jax.Array] = {}
         with safe_open(str(file_path), framework="np") as f:
