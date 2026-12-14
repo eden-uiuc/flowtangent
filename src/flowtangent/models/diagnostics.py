@@ -224,11 +224,9 @@ def compute_manifold_complexity(
     targets_jax = {name: jnp.asarray(y).ravel() for name, y in targets.items()}
 
     N = Z.shape[0]
-    sub_idx_np: np.ndarray | None = None
     if N > max_samples:
         rng = jax.random.PRNGKey(0) if key is None else key
         idx = jax.random.choice(rng, N, shape=(max_samples,), replace=False)
-        sub_idx_np = np.asarray(idx)
         Z = Z[idx]
         targets_jax = {name: y[idx] for name, y in targets_jax.items()}
         N = max_samples

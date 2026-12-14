@@ -13,7 +13,7 @@ class Kernel(Module):
     @abc.abstractmethod
     def __call__(self, x1: jax.Array, x2: jax.Array) -> jax.Array:
         pass
-    
+
     @property
     @abc.abstractmethod
     def theta(self) -> Dict[str, jax.Array]:

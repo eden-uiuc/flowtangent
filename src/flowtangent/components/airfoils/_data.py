@@ -4,12 +4,10 @@ from functools import lru_cache
 from pathlib import Path
 
 import jax.numpy as jnp
-
-from flowtangent.utils.io import _ft_root
-from flowtangent.components.airfoils._classes import Airfoil
-from flowtangent.plots import themes
-
 from tqdm import tqdm, trange
+
+from flowtangent.components.airfoils._classes import Airfoil
+from flowtangent.utils.io import _ft_root
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Airfoil Directory
@@ -584,11 +582,11 @@ def regularize_design_space(valid_airfoils_dict, max_prunes=250, k=16, plotting=
 
 
 if __name__ == "__main__":
-    import plotly.graph_objects as go
-    from plotly.subplots import make_subplots
-    import plotly.express as px
-    import plotly.io as pio
     import numpy as np
+    import plotly.express as px
+    import plotly.graph_objects as go
+    import plotly.io as pio
+    from plotly.subplots import make_subplots
 
     generate_stub()
     latent_dim = 16
@@ -608,7 +606,7 @@ if __name__ == "__main__":
 
     def calculate_and_plot_latent_voids(valid_airfoils_dict, k=32):
         """
-        Calculates the maximum empty void and generates publication plots for 
+        Calculates the maximum empty void and generates publication plots for
         PCA variance and 2D latent space isolation.
         """
         # 1. Project into Latent Space
@@ -638,7 +636,7 @@ if __name__ == "__main__":
         mean_void = float(jnp.mean(nearest_neighbor_dists))
         isolated_idx = int(jnp.argmax(nearest_neighbor_dists))
         names = list(valid_airfoils_dict.keys())
-        
+
         print(f"Mean distance to nearest airfoil: {mean_void:.4f}")
         print(f"Maximum geometric void size:      {max_void:.4f}")
         print(f"Most isolated geometry:           {names[isolated_idx]}")
@@ -647,22 +645,22 @@ if __name__ == "__main__":
         # Plot 1: Scree Plot / Cumulative Variance
         # ==========================================
         # Eigenvalues are the squared singular values
-        eigenvalues = np.array(S**2) 
+        eigenvalues = np.array(S**2)
         total_variance = np.sum(eigenvalues)
         var_explained = (eigenvalues / total_variance) * 100
         cum_var = np.cumsum(var_explained)
 
         # We plot up to k=32
         x_components = np.arange(1, k + 1)
-        
+
         fig1 = make_subplots(specs=[[{"secondary_y": True}]])
-        
+
         # Bar chart for individual variance
         fig1.add_trace(
             go.Bar(x=x_components, y=var_explained[:k], name="Variance per Dimension", marker_color="#cccccc"),
             secondary_y=False
         )
-        
+
         # Line chart for cumulative variance
         fig1.add_trace(
             go.Scatter(x=x_components, y=cum_var[:k], mode="lines+markers", name="Cumulative Variance",
@@ -673,7 +671,7 @@ if __name__ == "__main__":
         # Callout at dimension 16
         cum_var_16 = cum_var[15] # 0-indexed
         fig1.add_vline(x=16, line_width=1.5, line_dash="dash", line_color="#444444")
-        
+
         fig1.add_annotation(
             x=16, y=cum_var_16,
             xref="x", yref="y2",
@@ -692,14 +690,14 @@ if __name__ == "__main__":
         fig1.update_yaxes(title_text="Explained Variance (%)", secondary_y=False)
         fig1.update_yaxes(title_text="Cumulative Variance (%)", secondary_y=True, range=[0, 105])
 
-        
+
         # ==========================================
         # Plot 2: 2D Scatter with Latent Void
         # ==========================================
         # Convert JAX arrays to numpy for plotting math
         Z_mah_np = np.array(Z_mah)
         z_iso = Z_mah_np[isolated_idx]
-        
+
         # Find the specific nearest neighbor in the 32D space
         nn_idx = int(jnp.argmin(dist_matrix_no_self[isolated_idx]))
         z_nn = Z_mah_np[nn_idx]
@@ -712,12 +710,12 @@ if __name__ == "__main__":
         e1 = np.zeros_like(u1)
         e1[0] = 1.0
         u2 = e1 - np.dot(e1, u1) * u1
-        
+
         # Fallback if u1 was almost perfectly aligned with e1
         if np.linalg.norm(u2) < 1e-5:
             e1[0], e1[1] = 0.0, 1.0
             u2 = e1 - np.dot(e1, u1) * u1
-            
+
         u2 = u2 / np.linalg.norm(u2)
 
         # Project the 32D dataset onto this custom 2D plane
@@ -755,7 +753,7 @@ if __name__ == "__main__":
             line_color="black", line_dash="dash", line_width=1.5,
             fillcolor="rgba(0,0,0,0.05)"
         )
-        
+
         # Annotation pointing to the void radius
         fig2.add_annotation(
             x=iso_x + (max_void * 0.7), y=iso_y + (max_void * 0.7),
@@ -784,7 +782,7 @@ if __name__ == "__main__":
         # Preview
         fig1.show()
         fig2.show()
-        
+
         fig1.write_image(Path(__file__).resolve().parent/"pca_variance.pdf")
         fig2.write_image(Path(__file__).resolve().parent/"latent_void_scatter.pdf")
 
@@ -872,9 +870,9 @@ if __name__ == "__main__":
         pio.templates.default = bw_pub
 
         fig = make_subplots(
-            rows=2, cols=1, 
+            rows=2, cols=1,
             subplot_titles=(
-                "Max Geometric Void (Mahalanobis)", 
+                "Max Geometric Void (Mahalanobis)",
                 "Space Convergence (ARD Kernel Confidence)"
             ),
             vertical_spacing=0.15
@@ -883,11 +881,11 @@ if __name__ == "__main__":
         fig=go.Figure()
 
         x_axis = history["n_airfoils"]
-        
+
         # Extract data points for annotations (safeguard against short runs)
         idx_0 = 0
         idx_250 = min(250, len(x_axis) - 1)
-        
+
         n_0, void_0, sig_0 = x_axis[idx_0], history["max_void_mah"][idx_0], history["geom_sigma"][idx_0]
         n_250, void_250, sig_250 = x_axis[idx_250], history["max_void_mah"][idx_250], history["geom_sigma"][idx_250]
 
@@ -896,7 +894,7 @@ if __name__ == "__main__":
             go.Scatter(x=x_axis, y=history["max_void_mah"], mode="lines", name="Raw Distance", line=dict(color="black", width=2)),
             # row=1, col=1
         )
-        
+
         fig.add_annotation(
             x=n_0, y=void_0, text=f"<b>Initial Dataset</b><br>Max Void: {void_0:.2f} ({sig_0:.1f}σ)",
             showarrow=True, arrowhead=2, ax=70, ay=-30, #row=1, col=1
@@ -922,7 +920,7 @@ if __name__ == "__main__":
 
     def evaluate_reduced_space_fast(kept_dict, pruned_dict, k=16):
         """
-        Modified to accept the pre-split dictionaries directly, 
+        Modified to accept the pre-split dictionaries directly,
         saving the 10-minute trade study re-compute.
         Generates independent figures for easy LaTeX subfigure export.
         """
@@ -944,7 +942,7 @@ if __name__ == "__main__":
         mse_prune = jnp.mean((X_prune - X_prune_reconstructed) ** 2, axis=1)
 
         mse_prune_np = np.array(mse_prune)
-        
+
         bw_pub = go.layout.Template(
                 layout=go.Layout(
                     plot_bgcolor="white", paper_bgcolor="white",
@@ -955,7 +953,7 @@ if __name__ == "__main__":
                     yaxis=dict(gridcolor="#eeeeee", zerolinecolor="black", linecolor="black", mirror=True, ticks="outside", showline=True),
                 )
             )
-        
+
         pio.templates.default = bw_pub
 
         median_mse = np.median(mse_prune_np)
@@ -965,7 +963,7 @@ if __name__ == "__main__":
         # Figure A: Latent Space Scatter
         # ==========================================
         fig1 = go.Figure()
-        
+
         fig1.add_trace(
             go.Scatter(
                 x=np.array(Z_keep[:, 0]), y=np.array(Z_keep[:, 1]),
@@ -1009,12 +1007,12 @@ if __name__ == "__main__":
         # Add Vertical Lines for Median and 95th Percentile
         fig2.add_vline(
             x=median_mse, line_dash="dash", line_color="black", line_width=2,
-            annotation_text=f"Median:<br>{median_mse:.2e}", 
+            annotation_text=f"Median:<br>{median_mse:.2e}",
             annotation_position="top right"
         )
         fig2.add_vline(
             x=p95_mse, line_dash="dot", line_color="#444444", line_width=2,
-            annotation_text=f"95th Pctl:<br>{p95_mse:.2e}", 
+            annotation_text=f"95th Pctl:<br>{p95_mse:.2e}",
             annotation_position="top right"
         )
 
@@ -1026,22 +1024,22 @@ if __name__ == "__main__":
             margin=dict(l=60, r=20, t=60, b=60),
             showlegend=False
         )
-        
+
         # Enforce scientific notation on the MSE axis
         fig2.update_xaxes(exponentformat="e")
 
         # Show both individually
         fig1.show()
         fig2.show()
-        
+
         fig1.write_image("latent_distribution_pc1_pc2.pdf")
         fig2.write_image("ood_reconstruction_error.pdf")
-        
+
         return median_mse, p95_mse
 
     def finalize_and_visualize_pca(valid_airfoils_dict, kept_dict, k=16, original_void=0.32):
         """
-        Computes the final PCA space on the pruned core dataset. 
+        Computes the final PCA space on the pruned core dataset.
         Visualizes its newly reduced maximum void along its own isolation vector,
         and plots the pure top 16 generative eigenfoils.
         """
@@ -1051,7 +1049,7 @@ if __name__ == "__main__":
         X_kept = jnp.stack(list(kept_dict.values()))
         mu_kept = jnp.mean(X_kept, axis=0)
         U_kept, S_kept, Vt_kept = jnp.linalg.svd(X_kept - mu_kept, full_matrices=False)
-        
+
         Z_kept = U_kept[:, :k] * S_kept[:k]
         Z_mah_kept = Z_kept / (S_kept[:k] + 1e-8)
 
@@ -1059,11 +1057,11 @@ if __name__ == "__main__":
         Z_sq_kept = jnp.sum(Z_mah_kept**2, axis=1)
         dist_sq_kept = Z_sq_kept.reshape(-1, 1) + Z_sq_kept.reshape(1, -1) - 2 * jnp.dot(Z_mah_kept, Z_mah_kept.T)
         dist_matrix_kept = jnp.sqrt(jnp.clip(dist_sq_kept, min=0.0))
-        
+
         mask_kept = jnp.eye(dist_matrix_kept.shape[0], dtype=bool)
         dist_matrix_no_self_kept = jnp.where(mask_kept, jnp.inf, dist_matrix_kept)
         nn_dists_kept = jnp.min(dist_matrix_no_self_kept, axis=1)
-        
+
         max_void_kept = float(jnp.max(nn_dists_kept))
         isolated_idx = int(jnp.argmax(nn_dists_kept))
         nn_idx = int(jnp.argmin(dist_matrix_no_self_kept[isolated_idx]))
@@ -1073,7 +1071,7 @@ if __name__ == "__main__":
         z_nn = Z_mah_kept[nn_idx]
         v1 = z_iso - z_nn
         u1 = v1 / np.linalg.norm(v1)
-        
+
         # Gram-Schmidt orthogonalization for the y-axis
         e1 = np.zeros_like(u1)
         e1[0] = 1.0
@@ -1086,7 +1084,7 @@ if __name__ == "__main__":
         # Project the pruned dataset onto this new plane
         proj_x = np.dot(Z_mah_kept, u1)
         proj_y = np.dot(Z_mah_kept, u2)
-        
+
         iso_x, iso_y = proj_x[isolated_idx], proj_y[isolated_idx]
         nn_x, nn_y = proj_x[nn_idx], proj_y[nn_idx]
         kept_names = list(kept_dict.keys())
@@ -1146,7 +1144,7 @@ if __name__ == "__main__":
             line_color="black", line_dash="dash", line_width=1.5,
             fillcolor="rgba(0,0,0,0.05)"
         )
-        
+
         # Text callout contrasting the before/after
         fig1.add_annotation(
             x=iso_x + (max_void_kept * 0.7), y=iso_y + (max_void_kept * 0.7),
@@ -1175,7 +1173,7 @@ if __name__ == "__main__":
         x_wrap = np.concatenate([x_coords, x_coords[::-1]])
 
         fig2 = make_subplots(
-            rows=4, cols=4, 
+            rows=4, cols=4,
             subplot_titles=[f"PC {i+1}" for i in range(16)],
             horizontal_spacing=0.03, vertical_spacing=0.06
         )
@@ -1183,26 +1181,26 @@ if __name__ == "__main__":
         for i in range(16):
             row = (i // 4) + 1
             col = (i % 4) + 1
-            
+
             # Extract the pure eigenvector and wrap it for polygon plotting
             mode = np.array(Vt_kept[i])
             y_wrap = np.concatenate([mode[:half_idx], mode[half_idx:][::-1]])
 
             # Plot the pure mode
             fig2.add_trace(go.Scatter(
-                x=x_wrap, y=y_wrap, mode="lines", 
+                x=x_wrap, y=y_wrap, mode="lines",
                 line=dict(color="black", width=1.5),
                 fill='toself', fillcolor='rgba(0,0,0,0.05)'
             ), row=row, col=col)
-            
+
             # Add a zero-line for reference
             fig2.add_hline(y=0, line_width=1, line_dash="dash", line_color="#cccccc", row=row, col=col)
 
             # Clean up axes for the grid
             fig2.update_xaxes(showticklabels=False, showgrid=False, zeroline=False, row=row, col=col)
             fig2.update_yaxes(
-                showticklabels=False, showgrid=False, zeroline=False, 
-                scaleanchor=f"x{i+1}", scaleratio=1, range=[-0.15, 0.15], 
+                showticklabels=False, showgrid=False, zeroline=False,
+                scaleanchor=f"x{i+1}", scaleratio=1, range=[-0.15, 0.15],
                 row=row, col=col
             )
 
@@ -1267,9 +1265,9 @@ if __name__ == "__main__":
         pio.templates.default = bw_pub
 
         fig = make_subplots(
-            rows=1, cols=2, 
+            rows=1, cols=2,
             subplot_titles=(
-                "Latent Space Distribution (PC1 vs PC2)", 
+                "Latent Space Distribution (PC1 vs PC2)",
                 "Out-of-Distribution Reconstruction Error"
             ),
             horizontal_spacing=0.1
@@ -1309,13 +1307,13 @@ if __name__ == "__main__":
         # Add Vertical Lines for Median and 95th Percentile
         fig.add_vline(
             x=median_mse, line_dash="dash", line_color="black", line_width=2,
-            annotation_text=f"Median:<br>{median_mse:.2e}", 
+            annotation_text=f"Median:<br>{median_mse:.2e}",
             annotation_position="top right",
             row=1, col=2
         )
         fig.add_vline(
             x=p95_mse, line_dash="dot", line_color="#444444", line_width=2,
-            annotation_text=f"95th Pctl:<br>{p95_mse:.2e}", 
+            annotation_text=f"95th Pctl:<br>{p95_mse:.2e}",
             annotation_position="top right",
             row=1, col=2
         )
@@ -1323,7 +1321,7 @@ if __name__ == "__main__":
         # Formatting and Layout
         fig.update_xaxes(title_text="Principal Component 1", row=1, col=1)
         fig.update_yaxes(title_text="Principal Component 2", row=1, col=1)
-        
+
         fig.update_xaxes(title_text="Mean Squared Error (MSE)", row=1, col=2)
         fig.update_yaxes(title_text="Frequency (Log Scale)", row=1, col=2)
 
@@ -1359,20 +1357,20 @@ if __name__ == "__main__":
 
     with open(Path(__file__).resolve().parent/"kept_dict.json", "r") as f:
         kept_keys = set(json.load(f))
-    
+
     kept_dict = {k: v for k, v in valid_airfoils.items() if k in kept_keys}
     pruned_dict = {k: v for k, v in valid_airfoils.items() if k not in kept_keys}
-    
+
     # Check reconstruction error on the eliminated geometries
     median_mse, p95_mse = evaluate_reduced_space_fast(kept_dict, pruned_dict, k=16)
 
     print("\nPhase 3: Finalizing PCA Manifold and generating Eigenfoils...")
     # Generate the 2D comparison plot and the 4x4 Eigenfoil grid
     pca_spec = finalize_and_visualize_pca(valid_airfoils, kept_dict, k=16)
-    
+
     # Save the final mathematical specification for the Equinox SVGP pipeline
     np.savez_compressed(
-        "final_generative_manifold_k16.npz", 
+        "final_generative_manifold_k16.npz",
         mu=pca_spec["mu"],
         basis=pca_spec["basis"],
         singular_values=pca_spec["singular_values"],

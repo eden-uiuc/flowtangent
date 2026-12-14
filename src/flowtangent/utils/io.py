@@ -1,16 +1,15 @@
 import gzip
+import importlib
 import itertools
 import json
 import logging
 import os
-import sys
 import string
+import sys
 import warnings
-import importlib
-from types import ModuleType
-
 from datetime import datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Optional
 
 import jax

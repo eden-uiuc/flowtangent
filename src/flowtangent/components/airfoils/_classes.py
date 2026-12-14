@@ -13,7 +13,7 @@ import plotly.graph_objects as go
 import plotly.io as pio
 
 # FlowTangent imports
-from flowtangent.utils import empty_array, field
+from flowtangent.utils import empty_array
 
 from ...core._component import Component
 from ...plots import airfoil as plot_airfoil

@@ -1,7 +1,7 @@
 import abc
 import math
 from itertools import combinations, product
-from typing import Any, List, Literal, Callable, Optional, Sequence, TypeAlias, Union
+from typing import Any, List, Literal, Optional, Sequence, TypeAlias, Union
 
 import equinox as eqx
 import jax
@@ -66,7 +66,6 @@ class SurrogateEvaluation(eqx.Module):
             m_self = m_self[:, None] if m_self.ndim == 1 else m_self
             m_other = m_other[:, None] if m_other.ndim == 1 else m_other
         mean = m_self + m_other
-        out_dim = 1 if mean.ndim == 1 else mean.shape[1]
 
         # 2. Variance & logical-OR provenance mask (deterministic + probabilistic -> probabilistic)
         variance = _sum_optional(self.variance, other.variance)
@@ -952,7 +951,7 @@ class FrozenSVGPR(FrozenSurrogate):
     noise_var: jax.Array     # (Q,)
     scale_mean: tuple[float, ...] = static_field(())
     scale_std: tuple[float, ...] = static_field(())
-    
+
     def _predict_mean_var(self, x_2d: jax.Array) -> tuple[jax.Array, jax.Array]:
         K_xz = self.kernel(x_2d, self.inducing_points)  # (B, M)
 
@@ -1104,7 +1103,7 @@ class SVGPR(Surrogate):
                 var = var[:, None] if (self._noise_variance.ndim >= 1 and self._noise_variance.shape[0] == means.shape[1]) else var
 
         return means, var
-        
+
 
     def _eval_mean(self, x: jax.Array) -> jax.Array:
         """Evaluate mean_surrogate safely for either 1D (D,) or 2D (B, D) inputs."""
@@ -1143,7 +1142,7 @@ class SVGPR(Surrogate):
 
             x_train, y_train = batch
             B = x_train.shape[0]
-            
+
             if model.mean_surrogate is not None:
                 mean_pred = model._eval_mean(x_train).reshape(y_train.shape)
                 if freeze_mean:
@@ -1151,7 +1150,7 @@ class SVGPR(Surrogate):
                 y_res = y_train - mean_pred
             else:
                 y_res = y_train
-            
+
             y_norm = (y_res - mu_scl) / sig_scl
             self_mu, sigma = model._predict_normalized(x_train)
             sigma = sigma.reshape(self_mu.shape)

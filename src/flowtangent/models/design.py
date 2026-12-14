@@ -1,5 +1,5 @@
 import warnings
-from typing import Any, Optional, Sequence, Literal
+from typing import Any, Literal, Optional, Sequence
 
 import blackjax
 import equinox as eqx
@@ -8,7 +8,6 @@ import jax.numpy as jnp
 import optimistix as optx
 from beartype.typing import Callable
 from jax.flatten_util import ravel_pytree
-from jax.scipy.stats import norm
 
 from .. import utils as ftu
 from ..opt import _funcs as opt_funcs
@@ -28,7 +27,7 @@ class Parameter(Module):
 
     is_output: bool = static_field(False)
     is_transform: bool = static_field(False)
-    
+
     max_std: Optional[float] = static_field(None)
     trust_fn: str | Callable = static_field("hinge_trust")
     trust_kwargs: dict[str, Any] = static_field(dict)
@@ -74,7 +73,7 @@ class Parameter(Module):
             return TreePath.cast(self.path).value
         else:
             return jnp.empty(0)
-    
+
     def _effective_trust_kwargs(self) -> dict[str, Any]:
         assert self.max_std is not None
         v_max = float(self.max_std) ** 2
@@ -122,7 +121,7 @@ class RequirementEvaluation(Module):
     residual: jax.Array         # Positive = margin of safety, Negative = violation
     penalty: jax.Array          # Non-negative cost in [0, +inf) from penalty function
     log_potential: jax.Array    # Solver potential function in (-inf, 0] (-penalty or weight * log_ll)
-    
+
     probability: Optional[jax.Array] = None
     log_likelihood: Optional[jax.Array] = None
 
@@ -308,7 +307,7 @@ class Requirement(Parameter):
 class LatentBijector(Module):
     r"""
     Applies requirement constraints to condition design spaces
-    
+
     Smooth $C^{\infty}$ diffeomorphism between unconstrained solver coordinates u in $R^{D_{free}}$
     and constrained latent coordinates $x \in R^D$.
     """
