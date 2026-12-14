@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 from flowtangent.utils.io import _ft_root
 from flowtangent.components.airfoils._classes import Airfoil
-from flowtangent.plots import styles
+from flowtangent.plots import themes
 
 from tqdm import tqdm, trange
 

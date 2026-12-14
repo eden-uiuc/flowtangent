@@ -208,7 +208,7 @@ class Matern52Kernel(Kernel):
             r = jnp.sqrt(jnp.sum(diff**2) + 1e-8)
             sqrt5_r = jnp.sqrt(5.0) * r
             return (
-                jnp.exp(self.variance[0])
+                jnp.exp(jnp.atleast_1d(self.variance)[0])
                 * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2))
                 * jnp.exp(-sqrt5_r)
             )
@@ -230,7 +230,7 @@ class Matern52Kernel(Kernel):
         r = jnp.sqrt(jnp.maximum(sq_dist, 0.0) + 1e-8)
         sqrt5_r = jnp.sqrt(5.0) * r
         K = (
-            jnp.exp(self.variance[0])
+            jnp.exp(jnp.atleast_1d(self.variance)[0])
             * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2))
             * jnp.exp(-sqrt5_r)
         )

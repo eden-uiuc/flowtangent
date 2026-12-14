@@ -360,14 +360,25 @@ def find_top_cliffs(
     return CliffReport(cliffs=cliffs_by_target, min_dist=min_dist)
 
 
-def _unpack_eval(preds) -> tuple[jax.Array, jax.Array]:
-    """Handle both singular (mean/variance) and plural (means/variances) evaluation fields."""
-    mean = getattr(preds, "mean", getattr(preds, "means", None))
-    var = getattr(preds, "variance", getattr(preds, "variances", None))
-    if mean is None or var is None:
-        raise TypeError("Expected SurrogateEvaluation with mean(s) and variance(s) fields.")
-    mean_2d = mean[:, None] if mean.ndim == 1 else mean
-    var_2d = var[:, None] if var.ndim == 1 else var
+def _unpack_eval(preds) -> tuple[jax.Array, jax.Array | None]:
+    """Unpack mean (required) and variance (optional for deterministic models) as 2D arrays."""
+    if isinstance(preds, (jax.Array, np.ndarray)):
+        mean, var = preds, None
+    else:
+        mean = getattr(preds, "mean", getattr(preds, "means", None))
+        var = getattr(preds, "variance", getattr(preds, "variances", None))
+
+    if mean is None:
+        raise TypeError("Expected SurrogateEvaluation (or array) with a non-None mean(s) field.")
+
+    mean_arr = jnp.asarray(mean)
+    mean_2d = mean_arr[:, None] if mean_arr.ndim == 1 else mean_arr
+
+    if var is None:
+        return mean_2d, None
+
+    var_arr = jnp.asarray(var)
+    var_2d = var_arr[:, None] if var_arr.ndim == 1 else var_arr
     return mean_2d, var_2d
 
 
@@ -379,7 +390,7 @@ def evaluate_calibration(
     num_cal_bins: int = 100,
     max_scoring_samples: int = 25_000,
 ) -> CalibrationReport:
-    """Compute accuracy and UQ calibration metrics per output channel."""
+    """Compute accuracy and (when probabilistic) UQ calibration metrics per output channel."""
     if hasattr(preds_or_surrogate, "predict"):
         if test_x is None:
             raise ValueError("test_x is required when passing a Surrogate instance.")
@@ -398,7 +409,11 @@ def evaluate_calibration(
         raise ValueError(f"Expected {out_dim} target_names, got {len(names)}.")
 
     mean_np = np.asarray(mean_2d, dtype=np.float64)
-    std_np = np.sqrt(np.maximum(np.asarray(var_2d, dtype=np.float64), 0.0))
+    std_np = (
+        np.sqrt(np.maximum(np.asarray(var_2d, dtype=np.float64), 0.0))
+        if var_2d is not None
+        else None
+    )
     y_np = np.asarray(y_2d, dtype=np.float64)
 
     rng = np.random.default_rng(0)
@@ -407,17 +422,14 @@ def evaluate_calibration(
         if n_samples > max_scoring_samples
         else slice(None)
     )
-    
+
     results: dict[str, OutputCalibration] = {}
     ch_prob = getattr(preds, "channel_is_probabilistic", None)
+
     for i, name in enumerate(names):
+        yp, yt = mean_np[:, i], y_np[:, i]
 
-        is_det_channel = (ch_prob is not None and not ch_prob[i]) or (not np.any(ys > 1e-12))
-        if is_det_channel:
-            results[name] = OutputCalibration(mae=mae, rmse=rmse, nrmse=nrmse, r2=r2)
-            continue
-
-        yp, ys, yt = mean_np[:, i], std_np[:, i], y_np[:, i]
+        # 1. Always compute deterministic accuracy metrics first
         resid = yp - yt
         mae = float(np.mean(np.abs(resid)))
         rmse = float(np.sqrt(np.mean(resid**2)))
@@ -425,10 +437,18 @@ def evaluate_calibration(
         nrmse = rmse / y_std_global
         r2 = float(1.0 - np.sum(resid**2) / max(np.sum((yt - np.mean(yt)) ** 2), 1e-16))
 
-        if not np.any(ys > 1e-12):
+        # 2. Short-circuit UQ metrics if model or channel is deterministic
+        ys = std_np[:, i] if std_np is not None else None
+        is_det_channel = (
+            ys is None
+            or (ch_prob is not None and not ch_prob[i])
+            or (not np.any(ys > 1e-12))
+        )
+        if is_det_channel:
             results[name] = OutputCalibration(mae=mae, rmse=rmse, nrmse=nrmse, r2=r2)
             continue
 
+        # 3. Probabilistic UQ calibration & proper scoring rules
         safe_std = np.maximum(ys, 1e-12)
         z_var = float(np.var(resid / safe_std))
 
@@ -493,7 +513,6 @@ def evaluate_calibration(
         backend="uncertainty-toolbox" if _HAS_UCT else "native",
     )
 
-
 def evaluate_sliced_errors(
     preds_or_surrogate,
     test_x: jax.Array,
@@ -511,7 +530,7 @@ def evaluate_sliced_errors(
     else:
         preds = preds_or_surrogate
 
-    mean_2d, var_2d = _unpack_eval(preds)
+    mean_2d, _ = _unpack_eval(preds)
     x_2d = jnp.atleast_2d(test_x)
     y_2d = jnp.asarray(test_y)
     if y_2d.ndim == 1:

@@ -5,6 +5,14 @@ import logging
 import os
 import string
 import warnings
+
+try:
+    import orjson
+    _HAS_ORJSON = True
+except ImportError:
+    _HAS_ORJSON = False
+
+
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -13,6 +21,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from beartype.typing import Callable
+
 
 from .base import FLOWTANGENT_REGISTRY, Module, field
 
@@ -110,50 +119,95 @@ def _ft_root() -> Path:
     # .parent steps up from src/flowtangent/utils to src/flowtangent
     return Path(os.path.dirname(os.path.abspath(__file__))).resolve().parent
 
+_DEFAULT_INSTANCE_CACHE: dict[type, tuple[bool, Any]] = {}
+_SENTINEL = object()
+_ORJSON_SAFE_DTYPES = {
+    np.dtype("float32"),
+    np.dtype("float64"),
+    np.dtype("int8"),
+    np.dtype("int16"),
+    np.dtype("int32"),
+    np.dtype("int64"),
+    np.dtype("uint8"),
+    np.dtype("uint16"),
+    np.dtype("uint32"),
+    np.dtype("uint64"),
+    np.dtype("bool"),
+}
 
-def serialize_node(obj):
+def _get_cached_default(cls: type) -> tuple[bool, Any]:
+    cached = _DEFAULT_INSTANCE_CACHE.get(cls)
+    if cached is not None:
+        return cached
+    try:
+        res = (True, cls())
+    except TypeError:
+        res = (False, None)
+    _DEFAULT_INSTANCE_CACHE[cls] = res
+    return res
+
+
+def serialize_node(obj: Any, _use_numpy_passthrough: bool=False):
     """Recusively serializes FT Modules by saving only deviations from defaults in FT module registry"""
+    if isinstance(obj, (int, float, str, bool, type(None))):
+        return obj
+
     if isinstance(obj, (jax.Array, np.ndarray)):
-        return {"__type__": "ndarray", "data": obj.tolist()}
+        host_arr = np.asarray(obj)
+        if _use_numpy_passthrough:
+            # 1. 0D arrays (shape == ()) -> .tolist() unboxes to a single Python scalar in O(1)
+            #    Wait: keep 0D wrapped in .tolist() so `jnp.asarray(np.asarray(scalar))` restores a 0D array!
+            if host_arr.ndim == 0:
+                data_payload = host_arr.tolist()
+            else:
+                # Promote float16 / bfloat16 -> float32 if present
+                if host_arr.dtype not in _ORJSON_SAFE_DTYPES:
+                    if np.issubdtype(host_arr.dtype, np.floating):
+                        host_arr = host_arr.astype(np.float32)
+                    elif np.issubdtype(host_arr.dtype, np.signedinteger):
+                        host_arr = host_arr.astype(np.int64)
+                    elif np.issubdtype(host_arr.dtype, np.unsignedinteger):
+                        host_arr = host_arr.astype(np.uint64)
 
-    elif type(obj).__name__ in FLOWTANGENT_REGISTRY:
-        cls = type(obj)
+                # Ensure native byte order and C-contiguous memory layout for orjson's Rust slice reader
+                if not host_arr.flags.c_contiguous or not host_arr.dtype.isnative:
+                    host_arr = np.ascontiguousarray(host_arr, dtype=host_arr.dtype.newbyteorder("="))
+
+                data_payload = host_arr if host_arr.dtype in _ORJSON_SAFE_DTYPES else host_arr.tolist()
+        else:
+            data_payload = host_arr.tolist()
+        return {"__type__": "ndarray", "data": data_payload}
+
+    cls = type(obj)
+    if cls.__name__ in FLOWTANGENT_REGISTRY:
+        has_default, default_obj = _get_cached_default(cls)
+        default_dict = default_obj.__dict__ if has_default else None
         state = {}
-
-        try:
-            default_obj = cls()
-            has_default = True
-        except TypeError:
-            default_obj = None
-            has_default = False
 
         for k, v in obj.__dict__.items():
             if k.startswith("__"):
                 continue
 
             if has_default:
-                default_v = getattr(default_obj, k, None)
-                if is_equivalent(v, default_v):
+                default_v = default_dict.get(k, _SENTINEL)  #type: ignore
+                if default_v is not _SENTINEL and is_equivalent(v, default_v):
                     continue
 
-            state[k] = serialize_node(v)
+            state[k] = serialize_node(v, _use_numpy_passthrough)
 
         return {"__class__": cls.__name__, "state": state}
 
-    elif isinstance(obj, list):
-        return {"__type__": "list", "data": [serialize_node(i) for i in obj]}
-    elif isinstance(obj, tuple):
-        return {"__type__": "tuple", "data": [serialize_node(i) for i in obj]}
-    elif isinstance(obj, dict):
-        return {"__type__": "dict", "data": {k: serialize_node(v) for k, v in obj.items()}}
+    if isinstance(obj, list):
+        return {"__type__": "list", "data": [serialize_node(i, _use_numpy_passthrough) for i in obj]}
+    if isinstance(obj, tuple):
+        return {"__type__": "tuple", "data": [serialize_node(i, _use_numpy_passthrough) for i in obj]}
+    if isinstance(obj, dict):
+        return {"__type__": "dict", "data": {k: serialize_node(v, _use_numpy_passthrough) for k, v in obj.items()}}
 
-    elif isinstance(obj, (int, float, str, bool, type(None))):
-        return obj
-
-    else:
-        name = getattr(obj, "name", str(obj))
-        warnings.warn(f"Attempted to save '{name}' with unregistered class {type(obj).__name__}.", UserWarning)
-        return {"__type__": "unknown", "data": str(obj)}
+    
+    name = getattr(obj, "name", str(obj))
+    warnings.warn(f"Attempted to save '{name}' with unregistered class {type(obj).__name__}.", UserWarning)
+    return {"__type__": "unknown", "data": str(obj)}
 
 
 def deserialize_node(data):
@@ -161,12 +215,27 @@ def deserialize_node(data):
     if not isinstance(data, dict):
         return data
 
-    if "__class__" in data:
-        cls_name = data["__class__"]
-        if cls_name not in FLOWTANGENT_REGISTRY:
+    # Fast single-lookup dispatch on "__type__" vs "__class__"
+    node_type = data.get("__type__")
+    if node_type is not None:
+        if node_type == "ndarray":
+            # C-level NumPy list parser -> single contiguous buffer upload to JAX
+            return jnp.asarray(np.asarray(data["data"]))
+        if node_type == "list":
+            return [deserialize_node(i) for i in data["data"]]
+        if node_type == "tuple":
+            return tuple(deserialize_node(i) for i in data["data"])
+        if node_type == "dict":
+            return {k: deserialize_node(v) for k, v in data["data"].items()}
+        return data
+
+    cls_name = data.get("__class__")
+    if cls_name is not None:
+        cls = FLOWTANGENT_REGISTRY.get(cls_name)
+        if cls is None:
             raise ValueError(f"Class '{cls_name}' is not registered and cannot be loaded.")
 
-        cls = FLOWTANGENT_REGISTRY[cls_name]
+        # Always construct a fresh instance so mutable defaults aren't shared across loads
         try:
             instance = cls()
         except TypeError:
@@ -174,32 +243,28 @@ def deserialize_node(data):
 
         for k, v in data["state"].items():
             object.__setattr__(instance, k, deserialize_node(v))
-
         return instance
-
-    elif data.get("__type__") == "ndarray":
-        return jnp.array(data["data"])
-    elif data.get("__type__") == "list":
-        return [deserialize_node(i) for i in data["data"]]
-    elif data.get("__type__") == "tuple":
-        return tuple(deserialize_node(i) for i in data["data"])
-    elif data.get("__type__") == "dict":
-        return {k: deserialize_node(v) for k, v in data["data"].items()}
 
     return data
 
 
-def save_data(obj, filename: str | Path):
-    """Saves FT modules to file."""
+def save_data(obj: Any, filename: str | Path, compresslevel: int = 2):
+    """Saves FT modules to gzipped JSON file (100% compatible with legacy load_data)."""
     file_path = Path(filename).resolve()
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", category=RuntimeWarning)
-        payload = serialize_node(obj)
+        payload = serialize_node(obj, _use_numpy_passthrough=_HAS_ORJSON)
 
-    with gzip.open(file_path, "wt", encoding="utf-8") as f:
-        json.dump(payload, f)
+    # Encode full JSON buffer in C/Rust first, then compress in one bulk C-level gzip write
+    if _HAS_ORJSON:
+        raw_bytes = orjson.dumps(payload, option=orjson.OPT_SERIALIZE_NUMPY)  #type: ignore
+    else:
+        raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+    with gzip.open(file_path, "wb", compresslevel=compresslevel) as f:
+        f.write(raw_bytes)
 
     name = getattr(obj, "name", "")
     print(
@@ -210,9 +275,11 @@ def save_data(obj, filename: str | Path):
 
 
 def load_data(filename: str | Path) -> Any:
-    """Loads FT modules from file."""
-    with gzip.open(filename, "rt", encoding="utf-8") as f:
-        payload = json.load(f)
+    """Loads FT modules from gzipped JSON file."""
+    with gzip.open(filename, "rb") as f:
+        raw_bytes = f.read()
+
+    payload = orjson.loads(raw_bytes) if _HAS_ORJSON else json.loads(raw_bytes)  #type: ignore
 
     obj = deserialize_node(payload)
     name = getattr(obj, "name", "")

@@ -269,6 +269,10 @@ class Surrogate(Module):
         """
         pass
 
+    def freeze(self) -> "Surrogate":
+        "Returns a 'frozen' version of the surrogate with cached attributes for fast inference"
+        return self
+
     def __add__(self, other: "Surrogate") -> "Surrogate":
         if not isinstance(other, Surrogate):
             return NotImplemented
@@ -287,6 +291,10 @@ class Surrogate(Module):
     def __call__(self, x: jax.Array, compute_derivatives: bool=False) -> SurrogateEvaluation:
         return self.predict(x, compute_derivatives)
 
+class FrozenSurrogate(Surrogate):
+
+    def fit(self, data: _loader, **kwargs) -> "Surrogate":
+        raise ValueError("Cannot fit a frozen surrogate.")
 
 class CompositeSurrogate(Surrogate):
     surrogates: list[Surrogate]
@@ -431,13 +439,10 @@ class CompositeSurrogate(Surrogate):
             new_surrogates.append(s.fit(sliced_data, **kwargs))
         return update(self, "surrogates", new_surrogates)
 
-
-def _sum_optional(*leaves: Any) -> Any:
-    present = [v for v in leaves if v is not None]
-    if not present:
-        return None
-    # Start from present[0] rather than Python int `0` to avoid extra scalar promotion
-    return sum(present[1:], present[0])
+    def freeze(self) -> "CompositeSurrogate":
+        """Returns a shallow CompositeSurrogate wrapping frozen sub-surrogates."""
+        frozen_children = tuple(s.freeze() if hasattr(s, "freeze") else s for s in self.surrogates)
+        return eqx.tree_at(lambda c: c.surrogates, self, frozen_children)
 
 
 def _make_residual_data(data: "_loader", fitted_stages: list["Surrogate"]) -> _loader:
@@ -494,11 +499,6 @@ class AdditiveSurrogate(Surrogate):
     def predict(self, x: jax.Array, compute_derivatives: bool = False) -> "SurrogateEvaluation":
         y_parts = [s.predict(x, compute_derivatives=compute_derivatives) for s in self.surrogates]
         return sum(y_parts)
-        # return jax.tree_util.tree_map(
-        #     _sum_optional,
-        #     *y_parts,
-        #     is_leaf=lambda v: v is None,
-        # )
 
     def fit(
         self,
@@ -548,6 +548,11 @@ class AdditiveSurrogate(Surrogate):
 
         return update(self, "surrogates", fitted_surrogates)
 
+    def freeze(self) -> "AdditiveSurrogate":
+        """Returns a shallow AdditiveSurrogate wrapping frozen  sub-surrogates."""
+        frozen_children = tuple(s.freeze() if hasattr(s, "freeze") else s for s in self.surrogates)
+        return eqx.tree_at(lambda c: c.surrogates, self, frozen_children)
+
 
 # ==========================================
 # Classical & Statistical Surrogates
@@ -583,7 +588,8 @@ def _update_PCE_gram_step(
 
 
 class PolynomialChaos(Surrogate):
-    
+
+    name: str | None = static_field("PolynomicalChaos")
     max_degree: int = static_field(3)
     q_norm: float = static_field(1.0)
     poly_type: PolyKind | tuple[PolyKind, ...] = static_field("hermite")
@@ -604,8 +610,9 @@ class PolynomialChaos(Surrogate):
         max_degree: int = 3,
         q_norm: float = 1.0,
         poly_type: PolyKind | Sequence[PolyKind] = "hermite",
-        
+        name: str = "PolynomialChaos",
     ):
+        self.name = name
 
         if isinstance(poly_type, str):
             poly_tuple = tuple([poly_type] * input_dim)
@@ -933,11 +940,66 @@ class RadialBasisFunction(Surrogate):
 
         return eqx.tree_at(lambda m: (m.centers, m.weights), self, (X_full, W))
 
+class FrozenSVGPR(FrozenSurrogate):
+    """Read-only O(M^2) inference view of a trained SVGPR. Never serialized."""
+
+    inducing_points: jax.Array
+    kernel: Any
+    mean_surrogate: Any
+    L_zz_inv_T: jax.Array          # (M, M) lower Cholesky of K_zz
+    alpha_mean: jax.Array    # (M, Q) = L_zz^{-T} @ m_u
+    W_cov: jax.Array         # (M, M) = L_zz^{-T} @ L_var
+    noise_var: jax.Array     # (Q,)
+    scale_mean: tuple[float, ...] = static_field(())
+    scale_std: tuple[float, ...] = static_field(())
+    
+    def _predict_mean_var(self, x_2d: jax.Array) -> tuple[jax.Array, jax.Array]:
+        K_xz = self.kernel(x_2d, self.inducing_points)  # (B, M)
+
+        # 1. Predictive mean: O(B * M * Q)
+        mu_norm = K_xz @ self.alpha_mean  # (B, Q)
+
+        # 2. Predictive variance via pure parallel GEMV/GEMM (zero solve_triangular in inner loops!)
+        v_proj = K_xz @ self.L_zz_inv_T   # (B, M)
+        w_proj = K_xz @ self.W_cov        # (B, M)
+
+        if hasattr(self.kernel, "diag"):
+            k_xx = self.kernel.diag(x_2d)
+        else:
+            k_xx = jax.vmap(lambda row: self.kernel(row[None, :], row[None, :])[0, 0])(x_2d)
+
+        var_norm = jnp.maximum(
+            k_xx[:, None]
+            - jnp.sum(v_proj**2, axis=1, keepdims=True)
+            + jnp.sum(w_proj**2, axis=1, keepdims=True)
+            + self.noise_var[None, :],
+            1e-12,
+        )
+
+        # 3. Unscale & add frozen PCE mean trend
+        s_mean = jnp.asarray(self.scale_mean, dtype=x_2d.dtype)[None, :]
+        s_std = jnp.asarray(self.scale_std, dtype=x_2d.dtype)[None, :]
+        mu = mu_norm * s_std + s_mean
+        if self.mean_surrogate is not None:
+            mu0 = self.mean_surrogate.predict(x_2d, compute_derivatives=False).mean
+            mu = mu + (mu0[:, None] if mu0.ndim == 1 else mu0)
+
+        return mu, var_norm * (s_std**2)
+
+    def predict(self, x: jax.Array, compute_derivatives: bool = False) -> SurrogateEvaluation:
+        x_2d = jnp.atleast_2d(x)
+        mu, var = self._predict_mean_var(x_2d)
+
+        deriv = None
+        if compute_derivatives:
+            deriv = jax.vmap(jax.jacrev(lambda xi: self._predict_mean_var(xi[None, :])[0][0]))(x_2d)
+
+        return SurrogateEvaluation(mean=mu, variance=var, derivative=deriv)
 
 class SVGPR(Surrogate):
     name: str | None = "SVGPR"
     kernel: Kernel
-    mean_surrogate: Optional[Surrogate | Callable]
+    mean_surrogate: Optional[Surrogate]
 
     input_dim: int
     output_dim: int
@@ -945,8 +1007,8 @@ class SVGPR(Surrogate):
     jitter: float = static_field(1e-5)
     complexity_weight: float = static_field(1.0)
 
-    scale_mean: Optional[tuple] = static_field((0.0,))
-    scale_std: Optional[tuple] = static_field((1.0,))
+    scale_mean: tuple[float, ...] = static_field((0.0,))
+    scale_std: tuple[float, ...] = static_field((1.0,))
 
     _inducing_points: jax.Array
     _variational_mean: jax.Array
@@ -959,7 +1021,7 @@ class SVGPR(Surrogate):
         input_dim: int,
         output_dim: int,
         kernel: Kernel,
-        mean_surrogate: Optional[Surrogate | Callable] = None,
+        mean_surrogate: Optional[Surrogate] = None,
         num_inducing: int = 128,
         initial_inducing_points: Optional[jax.Array] = None,
         jitter: float = 1e-5,
@@ -1030,7 +1092,7 @@ class SVGPR(Surrogate):
             var_ind = jnp.sum(LV_32.astype(x.dtype) ** 2, axis=1).T
 
         v_norm_sq = jnp.sum(V_32.astype(x.dtype) ** 2, axis=0)
-        k_xx = jnp.broadcast_to(jnp.exp(self.kernel.variance[0]), (x.shape[0],))
+        k_xx = jnp.broadcast_to(jnp.exp(jnp.atleast_1d(self.kernel.variance)[0]), (x.shape[0],))
         noise_var = jnp.exp(self._noise_variance)
 
         if var_ind.ndim == 2:
@@ -1211,6 +1273,42 @@ class SVGPR(Surrogate):
             update_static=True
         )
 
+    def freeze(self) -> FrozenSVGPR:
+        """Pre-inverts L_zz once on GPU so single-point NUTS/BFGS steps run as pure BLAS GEMVs."""
+        Z = self._inducing_points
+        M = Z.shape[0]
+        K_zz = self.kernel(Z, Z)
+        diag_scale = jnp.mean(jnp.diag(K_zz))
+        K_zz = K_zz + (self.jitter * jnp.maximum(diag_scale, 1e-6)) * jnp.eye(M, dtype=K_zz.dtype)
+        L_zz = jax.scipy.linalg.cholesky(K_zz, lower=True)
+
+        # Invert L_zz once -> reuse L_zz^{-T} to compute alpha_mean and W_cov via fast matmuls
+        L_zz_inv = jax.scipy.linalg.solve_triangular(L_zz, jnp.eye(M, dtype=L_zz.dtype), lower=True)
+        L_zz_inv_T = L_zz_inv.T
+
+        alpha_mean = L_zz_inv_T @ self._variational_mean
+        W_cov = L_zz_inv_T @ self._get_L_var()
+        noise_var = jnp.exp(self._noise_variance).reshape(-1)
+        frozen_mean = (
+            self.mean_surrogate.freeze()
+            if (self.mean_surrogate is not None and hasattr(self.mean_surrogate, "freeze"))
+            else self.mean_surrogate
+        )
+
+        return FrozenSVGPR(
+            input_dim=self.input_dim,
+            output_dim=self.output_dim,
+            inducing_points=Z,
+            kernel=self.kernel,
+            mean_surrogate=frozen_mean,
+            L_zz_inv_T=L_zz_inv_T,
+            alpha_mean=alpha_mean,
+            W_cov=W_cov,
+            noise_var=noise_var,
+            scale_mean=self.scale_mean,
+            scale_std=self.scale_std,
+        )
+
 class MAPSGPR(Surrogate):
     name: str | None = "MAPSGPR"
     kernel: Kernel
@@ -1236,7 +1334,6 @@ class MAPSGPR(Surrogate):
         kernel: Kernel,
         num_inducing: int = 128,
         initial_inducing_points: Optional[jax.Array] = None,
-        initial_output_means: Optional[jax.Array] = None,
         jitter: float = 1e-5,
         complexity_weight: float = 0.5,
         scale_mean: Optional[tuple] = None,

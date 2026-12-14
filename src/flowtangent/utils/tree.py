@@ -558,47 +558,30 @@ def get_all_targets(s: Any, input_map: Sequence[str | tuple | TreePath]) -> tupl
 
 
 def is_equivalent(a: Any, b: Any) -> bool:
-    """Compares PyTrees using exact numeric leaf equality and matching structure.
-
-    Used to omit default-valued fields during serialization. Root types must
-    match, but numeric leaves are converted to JAX arrays and squeezed, so
-    singleton axes and numeric dtype differences need not prevent equality.
-
-    ### Mathematical Formulation
-    Numeric leaves compare $squeeze(a_i)$ and $squeeze(b_i)$ elementwise, with
-    matching NaNs considered equal. Squeezed shapes must match.
-
-    ### Process Architecture
-    Check root types and PyTree structures, then compare corresponding numeric
-    leaves or use ordinary inequality for other leaves. Flattening errors are
-    caught and converted to `False`; conversion and comparison errors propagate.
-
-    ### Usage Example
-    ```python
-    import jax.numpy as jnp
-    from flowtangent.utils import is_equivalent
-
-    assert is_equivalent(
-        {"x": jnp.array([[1.0]])},
-        {"x": jnp.array([1.0])},
-    )
-    ```
-
-    Args:
-        a (Any): The first object/PyTree.
-        b (Any): The second object/PyTree.
-
-    Returns:
-        bool: Whether root types, structures, and all leaf comparisons match.
-            A failure to flatten either input returns `False`.
-
-    Raises:
-        TypeError: If a numeric leaf cannot be converted to a supported JAX dtype.
-        jax.errors.TracerBoolConversionError: If a numeric comparison requires
-            converting a traced result to a Python boolean, such as under `jax.jit`.
-    """
+    """Compares PyTrees using exact numeric leaf equality and matching structure."""
+    if a is b:
+        return True
     if type(a) is not type(b):
         return False
+
+    # Fast path for Python scalar primitives (avoids PyTree flatten + array conversion)
+    if isinstance(a, (int, float, bool)):
+        if isinstance(a, float) and np.isnan(a) and np.isnan(b):
+            return True
+        return a == b
+    if isinstance(a, (str, bytes, type(None))):
+        return a == b
+
+    # Fast path for top-level arrays (avoids tree_flatten Python overhead on big weight matrices)
+    if isinstance(a, (jax.Array, np.ndarray)):
+        # Quick element-count check: squeezed shapes can only match if total non-zero sizes match!
+        if a.size != b.size:
+            return False
+        arr_a = np.squeeze(np.asarray(a))
+        arr_b = np.squeeze(np.asarray(b))
+        if arr_a.shape != arr_b.shape:
+            return False
+        return bool(np.array_equal(arr_a, arr_b, equal_nan=True))
 
     try:
         a_leaves, a_treedef = tree_flatten(a)
@@ -610,17 +593,24 @@ def is_equivalent(a: Any, b: Any) -> bool:
         return False
 
     for la, lb in zip(a_leaves, b_leaves):
+        if la is lb:
+            continue
+
         is_num_a = isinstance(la, (jax.Array, np.ndarray, float, int, bool))
         is_num_b = isinstance(lb, (jax.Array, np.ndarray, float, int, bool))
 
         if is_num_a and is_num_b:
-            arr_a = jnp.squeeze(jnp.asarray(la))
-            arr_b = jnp.squeeze(jnp.asarray(lb))
-
-            if arr_a.shape != arr_b.shape:
+            # Scalar numeric leaves (int/float/bool) without array allocation
+            if isinstance(la, (int, float, bool)) and isinstance(lb, (int, float, bool)):
+                if la == lb or (isinstance(la, float) and isinstance(lb, float) and np.isnan(la) and np.isnan(lb)):
+                    continue
                 return False
 
-            if not jnp.array_equal(arr_a, arr_b, equal_nan=True):
+            arr_a = np.squeeze(np.asarray(la))
+            arr_b = np.squeeze(np.asarray(lb))
+            if arr_a.shape != arr_b.shape:
+                return False
+            if not np.array_equal(arr_a, arr_b, equal_nan=True):
                 return False
         else:
             if la != lb:

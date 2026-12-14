@@ -9,7 +9,6 @@ if TYPE_CHECKING:
 else:
     _EqxModuleMeta = type(eqx.Module)
 
-
 import dataclasses
 import inspect
 

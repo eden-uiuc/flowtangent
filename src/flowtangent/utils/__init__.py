@@ -70,7 +70,7 @@ from .io import (
 
 # 4. Math and Display
 from .display import format_array, MERMAID_STYLES
-from .math import cubic_spline_blender
+from . import math
 
 # 5. JAX Typing
 from .typing import (
@@ -132,7 +132,6 @@ __all__ = [
     "load_data",
     "LoggingSettings",
     "format_array",
-    "cubic_spline_blender",
     "MERMAID_STYLES",
     "ScalarFloat",
     "ScalarInt",
@@ -142,6 +141,7 @@ __all__ = [
     "TreePathLike",
     "Dataset",
     "DataLoader",
+    "math"
 ]
 
 __getattr__, __dir__ = bind_lazy_exports(__name__, globals(), _LAZY_EXPORTS)

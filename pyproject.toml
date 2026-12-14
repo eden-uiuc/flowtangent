@@ -19,6 +19,7 @@ dependencies = [
     "numcodecs",
     "numpy",
     "optimistix",
+    "orjson",
     "pandas",
     "plotly",
     "kaleido",
