@@ -1387,14 +1387,14 @@ class ZarrDataset(Dataset):
     _len: int
 
     def __init__(self, source: str, primary_array: str = ""):
-        object.__setattr__(self, "source", source)
-        object.__setattr__(self, "proxy", ZarrGroupProxy(source))
         object.__setattr__(self, "_virtual_columns", {})
 
         root = zarr.open_group(source, mode="r")
         # Use first array if primary_array isn't specified
         primary_array = primary_array or list(root.keys())[0]
         object.__setattr__(self, "_len", root[primary_array].shape[0])
+
+        super().__init__(source=source, proxy=ZarrGroupProxy(source))
 
 
 class DataFrameDataset(Dataset):
@@ -1412,10 +1412,10 @@ class DataFrameDataset(Dataset):
 
         data_dict = {col: data_arr[:, i] for i, col in enumerate(columns)}
 
-        object.__setattr__(self, "source", "dataframe")
-        object.__setattr__(self, "proxy", MemoryProxy(data_dict))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", len(data_arr))
+
+        super().__init__(source="dataframe", proxy=MemoryProxy(data_dict))
 
 
 class HDF5Dataset(Dataset):
@@ -1438,10 +1438,10 @@ class HDF5Dataset(Dataset):
                 primary_key = datasets[0]
             length = f[primary_key].shape[0]
 
-        object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, "proxy", HDF5GroupProxy(file_path))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", length)
+
+        super().__init__(source=file_path, proxy=HDF5GroupProxy(file_path))
 
 
 class ParquetDataset(Dataset):
@@ -1456,10 +1456,10 @@ class ParquetDataset(Dataset):
     def __init__(self, file_path: str | Path):
         pf = pq.ParquetFile(file_path)
 
-        object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, "proxy", ParquetProxy(file_path, pf.schema.names))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", pf.metadata.num_rows)
+
+        super().__init__(source=file_path, proxy=ParquetProxy(file_path, pf.schema.names))
 
 
 class ArrayDataset(Dataset):
@@ -1509,6 +1509,8 @@ class CSVDataset(Dataset):
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", table.num_rows)
 
+        super().__init__(source=file_path, proxy=MemoryProxy(data_dict))
+
 
 class NetCDFDataset(Dataset):
     """Dataset implementation explicitly targeting `.nc`/`.nc4`/`.netcdf` files.
@@ -1527,10 +1529,10 @@ class NetCDFDataset(Dataset):
             primary_variable = primary_variable or vars_list[0]
             length = ds.variables[primary_variable].shape[0]
 
-        object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, "proxy", NetCDFGroupProxy(file_path))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", length)
+
+        super().__init__(source=file_path, proxy=NetCDFGroupProxy(file_path))
 
 
 class MATDataset(Dataset):
@@ -1563,10 +1565,10 @@ class MATDataset(Dataset):
         keys = list(data_dict.keys())
         primary_key = primary_key or keys[0]
 
-        object.__setattr__(self, "source", file_path)
-        object.__setattr__(self, "proxy", MemoryProxy(data_dict))
         object.__setattr__(self, "_virtual_columns", {})
         object.__setattr__(self, "_len", len(data_dict[primary_key]))
+
+        super().__init__(source=file_path, proxy=MemoryProxy(data_dict))
 
 
 class XArrayDataset(Dataset):

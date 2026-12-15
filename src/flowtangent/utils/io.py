@@ -486,7 +486,7 @@ def deserialize_node(data: Any, _tensor_source: Optional[dict[str, jax.Array]] =
                     return target
                 except Exception as exc:
                     warnings.warn(
-                        f"Could not re-import callable '{mod_name}.{qual_name}' ({exc}); falling back to class default.",
+                        f"Could not re-import callable '{mod_name}.{qual_name}' ({exc}); falling back to class default.",  # noqa: E501
                         UserWarning,
                         stacklevel=2,
                     )

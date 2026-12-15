@@ -619,7 +619,7 @@ def diff_trees(a: Any, b: Any, _path: str = "root") -> list[str]:
     if callable(a) and callable(b) and not isinstance(a, eqx.Module) and not isinstance(b, eqx.Module):
         return [] if _callables_match(a, b) else [f"{_path}: callable mismatch ({a!r} vs {b!r})"]
 
-    # Check numeric leaves BEFORE strict `type(a) is not type(b)` if comparing jax.Array vs np.ndarray or float vs Array,
+    # Check numeric leaves before type if comparing jax.Array vs np.ndarray or float vs Array,
     # OR keep strict root type match on containers/Modules while forgiving numeric array containers:
     is_num_a = isinstance(a, (jax.Array, np.ndarray, float, int, bool))
     is_num_b = isinstance(b, (jax.Array, np.ndarray, float, int, bool))
