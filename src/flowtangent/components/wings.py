@@ -16,7 +16,7 @@ from ..utils import empty_array, field, static_field, update
 from .airfoils._classes import Airfoil
 
 # ----------------------------------------------------------------------------------------------------------------------
-# Wing
+# Wing Elements
 # ----------------------------------------------------------------------------------------------------------------------
 
 
@@ -37,7 +37,7 @@ class WingChords(WingDimensions):
 
 
 class WingSegment(Component):
-    name: str = static_field("Wing Segment")
+    name: str | None = static_field("Wing Segment")
     airfoil: Airfoil | None = None
     control_surfaces: tuple = field(tuple)
 
@@ -94,6 +94,11 @@ class ControlSurface(Component):
             )
 
 
+# ----------------------------------------------------------------------------------------------------------------------
+# Wing Classes
+# ----------------------------------------------------------------------------------------------------------------------
+
+
 class Wing(Component):
     airfoil: Optional[Airfoil] = None
 
@@ -125,25 +130,6 @@ class Wing(Component):
     twists: WingDimensions = field(WingDimensions)
     chords: WingChords = field(WingChords)
     sweeps: WingSweeps = field(WingSweeps)
-
-    # def __post_init__(self):
-    #     new_taper, new_chords = self.validate_chords()
-    #     object.__setattr__(self, "taper", new_taper)
-    #     object.__setattr__(self, "chords", new_chords)
-
-    #     updated_segments = []
-
-    #     for idx, seg in enumerate(self.segments):
-    #         root = new_chords.root * seg.root_chord_percent
-    #         if idx == len(self.segments) - 1:
-    #             tip = new_chords.tip
-    #         else:
-    #             tip = new_chords.root * self.segments[idx + 1].root_chord_percent
-
-    #         new_seg = update(seg, "chords", WingChords(root=root, tip=tip))
-    #         updated_segments.append(new_seg)
-
-    #     object.__setattr__(self, "segments", updated_segments)
 
     def validate_chords(self) -> tuple:
 
@@ -331,7 +317,6 @@ class Wing(Component):
 
     def generate_segments(self):
         """Returns a tuple of (root_segment, tip_segment) for unsegmented wings."""
-
         # If it already has segments, just return them as-is
         if hasattr(self, "segments") and len(self.segments) > 0:
             return self.segments
@@ -374,7 +359,6 @@ class Wing(Component):
 
     def update_geometry(self, calculate_reference_area=False, calculate_wetted_area=False):
         """Returns a new Wing instance with all geometric properties calculated and populated."""
-
         new_taper, new_chords = self.validate_chords()
 
         updated_segments = []
@@ -496,3 +480,20 @@ class Wing(Component):
             return update(self, "control_surfaces", new_controls)
 
         return super().add_subcomponent(subcomponent)
+
+
+# Aliases
+WingTwists = WingDimensions
+WingSpans = WingDimensions
+RotorBlade = Wing
+
+__all__ = [
+    "Wing",
+    "WingSweeps",
+    "WingChords",
+    "WingSegment",
+    "WingTwists",
+    "WingSpans",
+    "ControlSurface",
+    "RotorBlade",
+]

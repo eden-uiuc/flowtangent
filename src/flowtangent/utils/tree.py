@@ -10,7 +10,10 @@ for inspecting and validating complex PyTree structures prior to JIT compilation
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import os
+import warnings
 from collections import deque
 from dataclasses import dataclass
 from functools import partial
@@ -32,6 +35,7 @@ if TYPE_CHECKING:
 # UPSTREAM FACADE IMPORTS
 # -----------------------------------------------------------------------------
 from jax.tree_util import (
+    keystr,
     tree_flatten,
     tree_flatten_with_path,
     tree_leaves,
@@ -45,8 +49,129 @@ from jax.tree_util import (
 # -----------------------------------------------------------------------------
 
 
+def _is_static_attr(obj: Any, attr_name: str) -> bool:
+    """Return True if `attr_name` on dataclass/eqx.Module `obj` is marked static."""
+    if not dataclasses.is_dataclass(obj):
+        return False
+    for f in dataclasses.fields(obj):
+        if f.name == attr_name:
+            # Equinox stores static=True in field metadata or aux_data
+            if f.metadata.get("static", False):
+                return True
+            try:
+                leaves_with_field, _ = jax.tree_util.tree_flatten(
+                    getattr(obj, attr_name), is_leaf=lambda x: x is getattr(obj, attr_name)
+                )
+                # Static fields are omitted when filtering array leaves
+                arr_leaves, _ = eqx.filter(obj, eqx.is_array, is_leaf=lambda x: False)
+                return getattr(arr_leaves, attr_name, None) is None and leaves_with_field is not None
+            except Exception:
+                return False
+    return False
+
+
+def _clone_with_attr(container: Any, attr_name: str, value: Any) -> Any:
+    """Return a shallow clone of `container` with `attr_name` set to `value`, bypassing __init__."""
+    if not hasattr(container, attr_name):
+        raise AttributeError(f"'{type(container).__name__}' object has no attribute '{attr_name}'")
+
+    if isinstance(container, tuple) and hasattr(container, "_replace"):
+        return container._replace(**{attr_name: value})
+
+    cls = type(container)
+    if hasattr(container, "__dict__") and not getattr(cls, "__slots__", ()):
+        cloned = object.__new__(cls)
+        cloned.__dict__.update(container.__dict__)
+        object.__setattr__(cloned, attr_name, value)
+        return cloned
+
+    cloned = copy.copy(container)
+    object.__setattr__(cloned, attr_name, value)
+    return cloned
+
+
+def _set_attr_or_item(container: Any, step: Any, value: Any) -> Any:
+    """Return a new container with `step` (str attr name or int/slice index) set to `value`."""
+    if isinstance(step, str):
+        return _clone_with_attr(container, step, value)
+
+    if isinstance(step, (int, np.integer)):
+        idx = int(step)
+        if isinstance(container, tuple):
+            return container[:idx] + (value,) + container[idx + 1 :]
+        if isinstance(container, list):
+            new_list = list(container)
+            new_list[idx] = value
+            return new_list
+        if hasattr(container, "at"):
+            return container.at[idx].set(value)
+
+    if isinstance(step, slice):
+        if isinstance(container, tuple):
+            return container[: step.start] + tuple(value) + container[step.stop :]
+        if isinstance(container, list):
+            new_list = list(container)
+            new_list[step] = value
+            return new_list
+        if hasattr(container, "at"):
+            return container.at[step].set(value)
+
+    raise TypeError(f"Unsupported path step {step!r} on {type(container).__name__}.")
+
+
+def _get_step(container: Any, step: Any) -> Any:
+    if isinstance(step, str):
+        return getattr(container, step)
+    if isinstance(step, (int, np.integer, slice)):
+        return container[step]
+    raise TypeError(f"Unsupported path step {step!r} on {type(container).__name__}.")
+
+
+def _apply_canonical_static_update(root: Any, actual_path: Any, new_val: Any) -> Any:
+    """Rebuild `root` along `actual_path`'s canonical steps to set a static target."""
+    steps = getattr(actual_path, "steps", getattr(actual_path, "path", None))
+    if not steps:
+        raise ValueError("Canonical TreePath must expose `steps` or `path` to rebuild static fields.")
+
+    if actual_path.path_slice != slice(None):
+        parent_steps = steps[:-1]
+        leaf_step = steps[-1]
+        spine = []
+        curr = root
+        for s in parent_steps:
+            spine.append((curr, s))
+            curr = _get_step(curr, s)
+        target_arr = _get_step(curr, leaf_step)
+        updated_leaf = target_arr.at[actual_path.path_slice].set(new_val)
+        rebuilt = _set_attr_or_item(curr, leaf_step, updated_leaf)
+    else:
+        spine = []
+        curr = root
+        for s in steps[:-1]:
+            spine.append((curr, s))
+            curr = _get_step(curr, s)
+        rebuilt = _set_attr_or_item(curr, steps[-1], new_val)
+
+    for parent, step in reversed(spine):
+        rebuilt = _set_attr_or_item(parent, step, rebuilt)
+
+    return rebuilt
+
+
+def _targets_static(root: Any, actual_path: Any) -> bool:
+    """Check whether the leaf referenced by `actual_path` is a static field."""
+    steps = getattr(actual_path, "steps", getattr(actual_path, "path", None))
+    if not steps:
+        return False
+    curr = root
+    for s in steps[:-1]:
+        curr = _get_step(curr, s)
+    last = steps[-1]
+    return isinstance(last, str) and _is_static_attr(curr, last)
+
+
 @overload
-def update(obj: Any, where_or_updates: Callable, val: Any, **kwargs) -> Any: ...
+def update(obj: Any, where_or_updates: Callable, val: Any, update_static: bool, **kwargs) -> Any: ...
 
 
 @overload
@@ -54,10 +179,10 @@ def update(obj: Any, where_or_updates: TreePath | tuple | Sequence[TreePath | tu
 
 
 @overload
-def update(obj: Any, where_or_updates: str, val: Any, **kwargs) -> Any: ...
+def update(obj: Any, where_or_updates: Any, val: Any, update_static: bool = False, **kwargs) -> Any: ...
 
 
-def update(obj, where_or_updates, val=None, **kwargs):
+def update(obj, where_or_updates, val=None, update_static=False, **kwargs):
     """FlowTangent wrapper for `eqx.tree_at` with simplified string/tuple pathing.
 
     Allows updating nested PyTree attributes using standard dot-notation strings,
@@ -82,6 +207,7 @@ def update(obj, where_or_updates, val=None, **kwargs):
             - A `TreePath` object.
             - A tuple of `(path, value)` or a sequence of such tuples.
         val (Any, optional): The new value (if `where_or_updates` is just the path). Defaults to None.
+        update_static (bool): If true, allows updating static fields by rebuiling the PyTree.
         **kwargs: Additional keyword arguments passed directly to `eqx.tree_at`.
 
     Raises:
@@ -126,20 +252,39 @@ def update(obj, where_or_updates, val=None, **kwargs):
     # Canonicalize and apply
     actual_paths = [get_actual_path(obj, p) for p in paths]
 
-    new_leaves = []
+    static_indices = [i for i, p in enumerate(actual_paths) if _targets_static(obj, p)]
+    if static_indices and not update_static:
+        bad_paths = [paths[i] for i in static_indices]
+        raise ValueError(
+            f"Target(s) {bad_paths} resolve to static fields. Pass `update_static=True` "
+            "to rebuild the parent PyTree with updated static values."
+        )
+
+    curr_obj = obj
+    dynamic_pairs: list[tuple[Any, Any]] = []
+
     for idx, p in enumerate(actual_paths):
         val = paths[idx].value
-        if p.path_slice != slice(None):
-            real_parent = get_parent_target(obj, p)
-            new_leaves.append(real_parent.at[p.path_slice].set(paths[idx].value))
+        if idx in static_indices:
+            curr_obj = _apply_canonical_static_update(curr_obj, p, val)
         else:
-            new_leaves.append(paths[idx].value)
+            dynamic_pairs.append((p, val))
 
-    new_leaves = tuple(new_leaves)
+    if not dynamic_pairs:
+        return curr_obj
 
-    where_fn = partial(get_all_parents, input_map=actual_paths)
+    new_leaves = []
+    dyn_paths = []
+    for p, val in dynamic_pairs:
+        dyn_paths.append(p)
+        if p.path_slice != slice(None):
+            real_parent = get_parent_target(curr_obj, p)
+            new_leaves.append(real_parent.at[p.path_slice].set(val))
+        else:
+            new_leaves.append(val)
 
-    return eqx.tree_at(where_fn, obj, new_leaves, **kwargs)
+    where_fn = partial(get_all_parents, input_map=dyn_paths)
+    return eqx.tree_at(where_fn, curr_obj, tuple(new_leaves), **kwargs)
 
 
 # -----------------------------------------------------------------------------
@@ -252,7 +397,7 @@ class TreePath:
 
     def _snip_lead(self) -> "TreePath":
         """Returns a new TreePath with the first path element removed."""
-        return update(self, lambda p: p.path, self.path[1:])
+        return update(self, lambda p: p.path, self.path[1:])  # type: ignore
 
     def as_item(self) -> tuple[str, Any]:
         """Returns the path and value as a 2-tuple."""
@@ -296,7 +441,7 @@ def get_actual_path(obj: Any, path: str | tuple | TreePath) -> TreePath:
             actual_keys.append(key)
             current = getattr(current, key)
         else:
-            if isinstance(current, jax.core.Tracer):
+            if isinstance(current, jax.core.Tracer):  # type: ignore
                 raise RuntimeError(
                     f"Cannot resolve virtual attribute '{key}' on a JAX tracer. "
                     "Virtual paths (via bookkeeping or subcomponent aliases) are "
@@ -415,76 +560,153 @@ def get_all_targets(s: Any, input_map: Sequence[str | tuple | TreePath]) -> tupl
     return tuple(get_target(s, path) for path in input_map)
 
 
-def is_equivalent(a: Any, b: Any) -> bool:
-    """Compares PyTrees using exact numeric leaf equality and matching structure.
+def _callables_match(la: Any, lb: Any) -> bool:
+    """Compares two callables, warning only on uninspectable closures/lambdas."""
+    if la is lb:
+        return True
 
-    Used to omit default-valued fields during serialization. Root types must
-    match, but numeric leaves are converted to JAX arrays and squeezed, so
-    singleton axes and numeric dtype differences need not prevent equality.
+    if isinstance(la, partial) and isinstance(lb, partial):
+        return (
+            _callables_match(la.func, lb.func)
+            and is_equivalent(la.args, lb.args)
+            and is_equivalent(la.keywords or {}, lb.keywords or {})
+        )
 
-    ### Mathematical Formulation
-    Numeric leaves compare $squeeze(a_i)$ and $squeeze(b_i)$ elementwise, with
-    matching NaNs considered equal. Squeezed shapes must match.
+    mod_a, qual_a = getattr(la, "__module__", None), getattr(la, "__qualname__", None)
+    mod_b, qual_b = getattr(lb, "__module__", None), getattr(lb, "__qualname__", None)
+    if (
+        mod_a
+        and qual_a
+        and (mod_a, qual_a) == (mod_b, qual_b)
+        and "<locals>" not in qual_a
+        and "<lambda>" not in qual_a
+    ):
+        return True
 
-    ### Process Architecture
-    Check root types and PyTree structures, then compare corresponding numeric
-    leaves or use ordinary inequality for other leaves. Flattening errors are
-    caught and converted to `False`; conversion and comparison errors propagate.
-
-    ### Usage Example
-    ```python
-    import jax.numpy as jnp
-    from flowtangent.utils import is_equivalent
-
-    assert is_equivalent(
-        {"x": jnp.array([[1.0]])},
-        {"x": jnp.array([1.0])},
+    warnings.warn(
+        f"is_equivalent cannot verify runtime equivalence of dynamic callables "
+        f"({la!r} vs {lb!r}); assuming equivalent.",
+        UserWarning,
+        stacklevel=3,
     )
-    ```
+    return True
 
-    Args:
-        a (Any): The first object/PyTree.
-        b (Any): The second object/PyTree.
 
-    Returns:
-        bool: Whether root types, structures, and all leaf comparisons match.
-            A failure to flatten either input returns `False`.
+def _compare_numeric(la: Any, lb: Any, path: str) -> str | None:
+    """Returns None if numeric scalars/arrays match (with FT's squeeze semantics), else reason string."""
+    if isinstance(la, (int, float, bool)) and isinstance(lb, (int, float, bool)):
+        if la == lb or (isinstance(la, float) and isinstance(lb, float) and np.isnan(la) and np.isnan(lb)):
+            return None
+        return f"{path}: scalar mismatch ({la!r} != {lb!r})"
 
-    Raises:
-        TypeError: If a numeric leaf cannot be converted to a supported JAX dtype.
-        jax.errors.TracerBoolConversionError: If a numeric comparison requires
-            converting a traced result to a Python boolean, such as under `jax.jit`.
-    """
+    arr_a = np.squeeze(np.asarray(la))
+    arr_b = np.squeeze(np.asarray(lb))
+    if arr_a.shape != arr_b.shape:
+        return f"{path}: squeezed array shape mismatch ({arr_a.shape} != {arr_b.shape})"
+    if not np.array_equal(arr_a, arr_b, equal_nan=True):
+        max_diff = float(np.max(np.abs(arr_a.astype(np.float64) - arr_b.astype(np.float64)))) if arr_a.size else 0.0
+        return f"{path}: array values differ (dtype {arr_a.dtype} vs {arr_b.dtype}, max |diff|={max_diff:g})"
+    return None
+
+
+def diff_trees(a: Any, b: Any, _path: str = "root") -> list[str]:
+    """Returns human-readable mismatch descriptions between `a` and `b` (empty list if equivalent)."""
+    if a is b:
+        return []
+
+    # Allow callable comparison even if one is a function and one is a partial/wrapped callable of different type,
+    # or identical function types
+    if callable(a) and callable(b) and not isinstance(a, eqx.Module) and not isinstance(b, eqx.Module):
+        return [] if _callables_match(a, b) else [f"{_path}: callable mismatch ({a!r} vs {b!r})"]
+
+    # Check numeric leaves before type if comparing jax.Array vs np.ndarray or float vs Array,
+    # OR keep strict root type match on containers/Modules while forgiving numeric array containers:
+    is_num_a = isinstance(a, (jax.Array, np.ndarray, float, int, bool))
+    is_num_b = isinstance(b, (jax.Array, np.ndarray, float, int, bool))
+    if is_num_a and is_num_b:
+        # Preserve strict int vs bool or float vs int only if desired, or use _compare_numeric:
+        if isinstance(a, bool) != isinstance(b, bool):
+            return [f"{_path}: bool vs non-bool mismatch ({a!r} vs {b!r})"]
+        err = _compare_numeric(a, b, _path)
+        return [err] if err else []
+
     if type(a) is not type(b):
-        return False
+        return [f"{_path}: type mismatch ({type(a).__qualname__} vs {type(b).__qualname__})"]
 
+    if isinstance(a, (str, bytes, type(None))):
+        return [] if a == b else [f"{_path}: value mismatch ({a!r} != {b!r})"]
+
+    # Equinox Modules / dataclasses: walk fields directly!
+    # Why? Walking `dataclasses.fields` inspects BOTH dynamic PyTree fields AND `eqx.field(static=True)` fields
+    # (including static callables!) with exact attribute names, instead of failing opaquely on `a_treedef != b_treedef`!
+    if isinstance(a, eqx.Module) or (dataclasses.is_dataclass(a) and not isinstance(a, type)):
+        diffs: list[str] = []
+        field_names = {f.name for f in dataclasses.fields(a)} | set(vars(a).keys()) | set(vars(b).keys())
+        for name in sorted(field_names):
+            if name.startswith("__"):
+                continue
+            has_a, has_b = hasattr(a, name), hasattr(b, name)
+            if has_a != has_b:
+                diffs.append(f"{_path}.{name}: missing attribute on {'b' if has_a else 'a'}")
+                continue
+            diffs.extend(diff_trees(getattr(a, name), getattr(b, name), f"{_path}.{name}"))
+        return diffs
+
+    # Standard Python containers with clear indexing paths
+    if isinstance(a, (list, tuple)):
+        if len(a) != len(b):
+            return [f"{_path}: length mismatch ({len(a)} != {len(b)})"]
+        diffs = []
+        for idx, (ia, ib) in enumerate(zip(a, b)):
+            diffs.extend(diff_trees(ia, ib, f"{_path}[{idx}]"))
+        return diffs
+
+    if isinstance(a, dict):
+        keys_a, keys_b = set(a.keys()), set(b.keys())
+        if keys_a != keys_b:
+            return [f"{_path}: dict keys differ (only in a: {keys_a - keys_b}, only in b: {keys_b - keys_a})"]
+        diffs = []
+        for k in a:
+            diffs.extend(diff_trees(a[k], b[k], f"{_path}[{k!r}]"))
+        return diffs
+
+    # Fallback for any other custom JAX PyTree or atomic Python object
     try:
-        a_leaves, a_treedef = tree_flatten(a)
-        b_leaves, b_treedef = tree_flatten(b)
-    except Exception:
-        return False
+        a_leaves_with_path, a_treedef = tree_flatten_with_path(a)
+        b_leaves_with_path, b_treedef = tree_flatten_with_path(b)
+    except Exception as exc:
+        return [] if a == b else [f"{_path}: {a!r} != {b!r} (flatten failed: {exc})"]
+
+    # Atomic non-PyTree leaf
+    if len(a_leaves_with_path) == 1 and a_leaves_with_path[0][1] is a:
+        return [] if a == b else [f"{_path}: leaf mismatch ({a!r} != {b!r})"]
 
     if a_treedef != b_treedef:
-        return False
+        return [f"{_path}: PyTree structure mismatch ({a_treedef} vs {b_treedef})"]
 
-    for la, lb in zip(a_leaves, b_leaves):
-        is_num_a = isinstance(la, (jax.Array, np.ndarray, float, int, bool))
-        is_num_b = isinstance(lb, (jax.Array, np.ndarray, float, int, bool))
+    diffs = []
+    for (kp, la), (_, lb) in zip(a_leaves_with_path, b_leaves_with_path):
+        diffs.extend(diff_trees(la, lb, f"{_path}{keystr(kp)}"))
+    return diffs
 
-        if is_num_a and is_num_b:
-            arr_a = jnp.squeeze(jnp.asarray(la))
-            arr_b = jnp.squeeze(jnp.asarray(lb))
 
-            if arr_a.shape != arr_b.shape:
-                return False
+def is_equivalent(a: Any, b: Any) -> bool:
+    """Compares PyTrees/Modules using exact numeric leaf equality, static field inspection, and callable matching."""
+    # Preserve fast-fail TracerArrayConversionError inside `jax.jit` (tested by legacy test suite!)
+    if isinstance(a, jax.core.Tracer) or isinstance(b, jax.core.Tracer):
+        _ = np.asarray(a), np.asarray(b)
+    return len(diff_trees(a, b, _path=type(a).__name__)) == 0
 
-            if not jnp.array_equal(arr_a, arr_b, equal_nan=True):
-                return False
-        else:
-            if la != lb:
-                return False
 
-    return True
+def assert_equivalent(a: Any, b: Any, context: str = "") -> None:
+    """Asserts `is_equivalent(a, b)`, raising an `AssertionError` with exact field-level diffs on mismatch."""
+    diffs = diff_trees(a, b, _path=type(a).__name__)
+    if diffs:
+        prefix = f"[{context}] " if context else ""
+        joined = "\n  - ".join(diffs)
+        raise AssertionError(
+            f"{prefix}`{type(a).__name__}` equivalence check failed ({len(diffs)} diff(s)):\n  - {joined}"
+        )
 
 
 def compute_tree_delta(old_tree: Any, new_tree: Any) -> tuple[list[int], list[Any]]:
@@ -775,6 +997,195 @@ def scan_for_invalid_JAX_types(pytree: Any, name: Optional[str] = None) -> None:
         print(f"{scan_name} is a valid PyTree.\n")
 
 
+def find_static_arrays(tree: Any) -> list[tuple[str, str]]:
+    """Finds JAX or NumPy arrays trapped inside `eqx.field(static=True)` or opaque static objects.
+
+    Unlike `find_unhashable_static_leaves`, this ignores host-side dicts/lists/UI state and ONLY
+    flags arrays that `eqx.partition(tree, eqx.is_array)` fails to extract because a parent field
+    marked them `static=True` (the exact trigger for Equinox's static-array JIT error).
+
+    Args:
+        tree: Any Equinox Module or PyTree to inspect.
+
+    Returns:
+        List of `(attribute_path, array_summary)` tuples for every trapped static array.
+    """
+    trapped: list[tuple[str, str]] = []
+    visited: set[int] = set()
+
+    def _walk(val: Any, path: str, is_static_ctx: bool) -> None:
+        if isinstance(val, (int, float, bool, str, bytes, type(None))):
+            return
+        if id(val) in visited:
+            return
+        visited.add(id(val))
+
+        # Target hit: An array sitting inside a static context!
+        if isinstance(val, (jax.Array, np.ndarray)):
+            if is_static_ctx:
+                summary = f"{type(val).__name__}(shape={val.shape}, dtype={val.dtype})"
+                trapped.append((path, summary))
+            return
+
+        # Equinox modules & dataclasses: check `metadata={"static": True}` on each field
+        if isinstance(val, eqx.Module) or (dataclasses.is_dataclass(val) and not isinstance(val, type)):
+            for f in dataclasses.fields(val):
+                child = getattr(val, f.name)
+                child_path = f"{path}.{f.name}" if path else f.name
+                field_is_static = is_static_ctx or bool(f.metadata.get("static", False))
+                _walk(child, child_path, field_is_static)
+            return
+
+        # Standard containers
+        if isinstance(val, dict):
+            # Dict keys are ALWAYS static in JAX PyTreeDefs!
+            for k, v in val.items():
+                _walk(k, f"{path}.<key:{k!r}>", is_static_ctx=True)
+                _walk(v, f"{path}[{k!r}]", is_static_ctx)
+            return
+
+        if isinstance(val, (list, tuple, set)):
+            # `set` is not a registered JAX PyTree node, so anything inside a set becomes static!
+            child_static = is_static_ctx or isinstance(val, set)
+            for idx, item in enumerate(val):
+                _walk(item, f"{path}[{idx}]", child_static)
+            return
+
+        # Any other object: check if JAX recognizes it as a PyTree container vs. an opaque static object
+        leaves, treedef = jax.tree_util.tree_flatten(val, is_leaf=lambda x: x is not val)
+        is_atomic_non_pytree = len(leaves) == 1 and leaves[0] is val and treedef == jax.tree_util.tree_structure(0)
+        if is_atomic_non_pytree and hasattr(val, "__dict__"):
+            # Opaque Python object! JAX treats it as static, so any array inside `val.__dict__` is trapped.
+            for attr_k, attr_v in vars(val).items():
+                _walk(attr_v, f"{path}.{attr_k} (via non-PyTree {type(val).__name__})", is_static_ctx=True)
+        elif not is_atomic_non_pytree:
+            for idx, leaf in enumerate(leaves):
+                _walk(leaf, f"{path}.<leaf:{idx}>", is_static_ctx)
+
+    _walk(tree, type(tree).__name__, is_static_ctx=False)
+    return trapped
+
+
+def find_unhashable_static_leaves(tree: Any) -> list[tuple[str, str, str]]:
+    """Scans a PyTree (including `eqx.field(static=True)` attributes) for unhashable static values.
+
+    Equinox's `@eqx.filter_jit` treats everything matching `eqx.is_array` (JAX and NumPy
+    arrays) as dynamic leaves—EXCEPT when trapped inside an `eqx.field(static=True)`
+    attribute! Conversely, mutable Python containers (`dict`, `list`, `set`) placed in
+    `static=True` fields—or non-PyTree custom objects left as static leaves—crash JAX's
+    C++ JIT cache when hashed.
+
+    Args:
+        tree: Any Equinox Module or JAX PyTree to inspect.
+
+    Returns:
+        List of `(path, type_name, reason)` tuples for every unhashable static entry.
+        An empty list means `eqx.filter_jit` can safely hash the static partition.
+    """
+    issues: list[tuple[str, str, str]] = []
+    visited_ids: set[int] = set()
+
+    def _check_strictly_hashable(val: Any, path: str, inside_static_field: bool) -> None:
+        # Prevent infinite recursion on cyclic references
+        if id(val) in visited_ids and not isinstance(val, (int, float, bool, str, bytes, type(None))):
+            return
+        visited_ids.add(id(val))
+
+        # Case 1: Inside an explicit `eqx.field(static=True)` subtree.
+        # Equinox does NOT partition anything inside `static=True`—the entire object
+        # is embedded verbatim into the PyTreeDef and MUST pass Python's `hash(val)`!
+        if inside_static_field:
+            try:
+                hash(val)
+            except TypeError as exc:
+                # Drill down into containers/dataclasses to report the exact offending sub-element
+                if isinstance(val, dict):
+                    issues.append((path, "dict", f"unhashable dict inside static=True field ({exc})"))
+                    for k, v in val.items():
+                        _check_strictly_hashable(v, f"{path}[{k!r}]", inside_static_field=True)
+                elif isinstance(val, (list, set)):
+                    issues.append((path, type(val).__name__, f"mutable {type(val).__name__} inside static=True field"))
+                    for idx, item in enumerate(val):
+                        _check_strictly_hashable(item, f"{path}[{idx}]", inside_static_field=True)
+                elif isinstance(val, tuple):
+                    for idx, item in enumerate(val):
+                        _check_strictly_hashable(item, f"{path}[{idx}]", inside_static_field=True)
+                elif dataclasses.is_dataclass(val) and not isinstance(val, type):
+                    for f in dataclasses.fields(val):
+                        _check_strictly_hashable(getattr(val, f.name), f"{path}.{f.name}", inside_static_field=True)
+                else:
+                    hint = (
+                        "JAX/NumPy array trapped inside `eqx.field(static=True)`! "
+                        "Remove `static=True` or convert to Python float/tuple."
+                        if isinstance(val, (jax.Array, np.ndarray))
+                        else str(exc)
+                    )
+                    issues.append((path, type(val).__qualname__, hint))
+            return
+
+        # Case 2: Normal PyTree position (NOT inside `static=True`).
+        # Dynamic arrays (`eqx.is_array`) are traced by `filter_jit`, so they do NOT need to be hashable.
+        if eqx.is_array(val):
+            return
+
+        # Equinox Modules / dataclasses: inspect each field so we catch `metadata={"static": True}`!
+        if isinstance(val, eqx.Module) or (dataclasses.is_dataclass(val) and not isinstance(val, type)):
+            for f in dataclasses.fields(val):
+                child = getattr(val, f.name)
+                child_path = f"{path}.{f.name}" if path else f.name
+                is_static = bool(f.metadata.get("static", False))
+                _check_strictly_hashable(child, child_path, inside_static_field=is_static)
+            return
+
+        # Standard registered PyTree containers (dict, list, tuple, NamedTuple, custom PyTrees)
+        if isinstance(val, dict):
+            # Dict keys sit in the PyTreeDef ( always static & hashed ), values are PyTree children
+            for k, v in val.items():
+                try:
+                    hash(k)
+                except TypeError as exc:
+                    issues.append((f"{path}.<key:{k!r}>", type(k).__qualname__, f"unhashable dict key: {exc}"))
+                _check_strictly_hashable(v, f"{path}[{k!r}]", inside_static_field=False)
+            return
+
+        if isinstance(val, (list, tuple)):
+            for idx, item in enumerate(val):
+                _check_strictly_hashable(item, f"{path}[{idx}]", inside_static_field=False)
+            return
+
+        # Check if it's some other custom registered JAX PyTree node versus an atomic static leaf
+        leaves, treedef = jax.tree_util.tree_flatten(val, is_leaf=lambda x: x is not val)
+        if len(leaves) == 1 and leaves[0] is val and treedef == jax.tree_util.tree_structure(0):
+            # Atomic non-array static leaf: `eqx.filter_jit` puts this in the static PyTree and hashes it!
+            try:
+                hash(val)
+            except TypeError as exc:
+                issues.append((path or "<root>", type(val).__qualname__, f"unhashable non-array leaf: {exc}"))
+        else:
+            # Custom registered PyTree container: check its aux metadata hashability + children
+            try:
+                hash(treedef)
+            except TypeError as exc:
+                issues.append((path or "<root>", type(val).__qualname__, f"unhashable PyTreeDef aux_data: {exc}"))
+            for idx, child in enumerate(leaves):
+                _check_strictly_hashable(child, f"{path}.<leaf:{idx}>", inside_static_field=False)
+
+    root_name = type(tree).__name__
+    _check_strictly_hashable(tree, root_name, inside_static_field=False)
+    return issues
+
+
+def assert_jit_hashable(tree: Any) -> None:
+    """Raises a detailed `TypeError` listing exact field paths if `tree` has unhashable static leaves."""
+    issues = find_unhashable_static_leaves(tree)
+    if issues:
+        lines = [f"  - {path} ({typ}): {reason}" for path, typ, reason in issues]
+        raise TypeError(
+            f"PyTree `{type(tree).__name__}` contains {len(issues)} unhashable static element(s) "
+            f"that will crash `@eqx.filter_jit`:\n" + "\n".join(lines)
+        )
+
+
 # -----------------------------------------------------------------------------
 # EXPLICIT FACADE EXPORTS
 # -----------------------------------------------------------------------------
@@ -806,4 +1217,8 @@ __all__ = [
     "id_partition",
     "inspect_leaves",
     "scan_for_invalid_JAX_types",
+    "find_static_arrays",
+    "find_unhashable_static_leaves",
+    "assert_jit_hashable",
+    "assert_equivalent",
 ]

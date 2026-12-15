@@ -37,7 +37,6 @@ def func_passenger_payload(n_passengers, m_passenger=195.0 * units.lbm, m_baggag
         - passenger_mass (float): Total mass of all passengers.
         - baggage_mass (float): Total mass of all passengers' baggage.
     """
-
     passenger_mass = n_passengers * m_passenger
 
     baggage_mass = n_passengers * m_baggage

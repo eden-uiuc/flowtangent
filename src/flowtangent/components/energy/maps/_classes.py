@@ -16,9 +16,8 @@ from ....utils.typing import ScalarFloat
 def get_fractional_coords(grid_1d, value):
     """
     Converts physical value to fraction index for 2D interpolation.
-    Assumes the 1D grid is strictly increasing
+    Assumes the 1D grid is strictly increasing.
     """
-
     idx = jnp.interp(value, grid_1d, jnp.arange(len(grid_1d)))
     return idx
 
@@ -134,7 +133,6 @@ class CompressorMap(Module):
     @classmethod
     def from_json(cls, filepath: str | Path):
         """Loads a JSON compressor map and initializes the Equinox module."""
-
         # Read raw JSON data
         with open(filepath, "r") as f:
             data = json.load(f)
@@ -223,7 +221,6 @@ class TurbineMap(Module):
     @classmethod
     def from_json(cls, filepath: str | Path):
         """Loads a JSON compressor map and initializes the Equinox module."""
-
         # Read raw JSON data
         with open(filepath, "r") as f:
             data = json.load(f)

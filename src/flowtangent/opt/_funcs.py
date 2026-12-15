@@ -183,9 +183,9 @@ def log_barrier(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwargs) -> 
         TypeError: If the values and bounds cannot be broadcast together.
         ValueError: If incompatible shapes have different numbers of dimensions.
     """
-    d_lower = x - bounds[0]
-    d_upper = bounds[1] - x
-    return -jnp.sum(jnp.log(jnp.maximum(d_lower, 1e-8))) - jnp.sum(jnp.log(jnp.maximum(d_upper, 1e-8)))
+    lo_term = jnp.where(jnp.isfinite(bounds[0]), -jnp.log(jnp.maximum(x - bounds[0], 1e-8)), 0.0)
+    hi_term = jnp.where(jnp.isfinite(bounds[1]), -jnp.log(jnp.maximum(bounds[1] - x, 1e-8)), 0.0)
+    return jnp.sum(lo_term + hi_term)
 
 
 @register_penalty("inverse_barrier")
@@ -365,16 +365,67 @@ def inverse_trust(variances: jax.Array, k: float = 1.0, **kwargs) -> jax.Array:
 
 
 @register_trust("threshold_trust")
-def threshold_trust(variances: jax.Array, threshold: float = 0.1, **kwargs) -> jax.Array:
-    return jnp.where(jnp.mean(variances) < threshold, 1.0, 0.0)
+def threshold_trust(variances: jax.Array, max_variance: float = 0.1, **kwargs) -> jax.Array:
+    return jnp.where(jnp.mean(variances) < max_variance, 1.0, 0.0)
 
 
 @register_trust("entropy_trust")
-def entropy_trust(variances: jax.Array, max_variance_expected: float = 1.0, **kwargs) -> jax.Array:
+def entropy_trust(variances: jax.Array, max_variance: float = 1.0, **kwargs) -> jax.Array:
     mean_var = jnp.maximum(jnp.mean(variances), 1e-12)
     entropy = 0.5 * jnp.log(2 * jnp.pi * jnp.e * mean_var)
-    max_entropy = 0.5 * jnp.log(2 * jnp.pi * jnp.e * max_variance_expected)
+    max_entropy = 0.5 * jnp.log(2 * jnp.pi * jnp.e * max_variance)
     return jnp.clip(1.0 - (entropy / max_entropy), 0.0, 1.0)
+
+
+@register_trust("wall_trust")
+def wall_trust(
+    variances: jax.Array,
+    max_variance: float = 0.01,
+    margin: float = 0.25,
+    k: float = 5.0,
+    **kwargs,
+) -> jax.Array:
+    """
+    Asymptote-proof epistemic trust barrier in [0.0, 1.0] operating directly on raw `variances`:
+      - Equals 1.0 throughout the dead-zone `sigma <= sigma_max` (`v <= max_variance`).
+      - Smoothly decays to strict 0.0 (`log_trust -> -inf`) at `sigma = (1 + margin) * sigma_max`,
+        creating an infinite restoring barrier BEFORE stationary GP variance plateaus at its prior sill.
+    """
+    sigma = jnp.sqrt(jnp.maximum(variances, 1e-12))
+    sigma_max = jnp.sqrt(jnp.maximum(max_variance, 1e-12))
+
+    # Dimensionless excess above dead-zone: 0 inside hull, reaches 1.0 at the outer wall
+    wall_width = jnp.maximum(margin * sigma_max, 1e-12)
+    u = jnp.maximum(0.0, sigma - sigma_max) / wall_width
+
+    # Mean or worst-case across channels if vector `variances` is passed via ActiveSpace.domain_trust
+    u_eff = jnp.max(u)
+    denom = jnp.maximum(1.0 - u_eff**2, 1e-12)
+    log_t = -k * (u_eff**2) / denom
+
+    return jnp.where(u_eff >= 1.0, 0.0, jnp.exp(jnp.clip(log_t, -80.0, 0.0)))
+
+
+@register_trust("hinge_trust")
+def hinge_trust(
+    variances: jax.Array,
+    max_variance: float = 0.01,
+    margin: float = 0.20,
+    power: float = 4.0,
+    **kwargs,
+) -> jax.Array:
+    """
+    Dead-zone smooth epistemic barrier in (0.0, 1.0]:
+      - Equals exact 1.0 (`log_trust == 0.0`) inside `sigma <= sqrt(max_variance)`.
+      - Decays as exp(-(excess / (margin * sigma_max))^power) outside:
+        power=4 gives steep quartic pushback for BFGS while staying C^2 finite everywhere for NUTS!
+    """
+    sigma = jnp.sqrt(jnp.maximum(variances, 1e-12))
+    sigma_max = jnp.sqrt(jnp.maximum(max_variance, 1e-12))
+    band = jnp.maximum(margin * sigma_max, 1e-12)
+
+    u = jnp.max(jnp.maximum(0.0, sigma - sigma_max) / band)
+    return jnp.exp(-(u**power))
 
 
 # ==========================================

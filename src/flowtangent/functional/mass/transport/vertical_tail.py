@@ -35,7 +35,7 @@ def func_vertical_tail(
     vehicle_ultimate_load: float,
 ):
     """Calculate the weight of the vertical fin of an aircraft without the weight of
-    the rudder and then calculate the weight of the rudder
+    the rudder and then calculate the weight of the rudder.
 
     Assumptions:
         Vertical tail weight is the weight of the vertical fin without the rudder weight.
@@ -63,7 +63,6 @@ def func_vertical_tail(
     Properties Used:
         N/A
     """
-
     b = wingspan / units.ft
     S = reference_area / units.ft**2
     MTOW = vehicle_maximum_takeoff_weight / units.lbm

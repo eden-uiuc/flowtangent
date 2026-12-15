@@ -33,7 +33,7 @@ import flowtangent.utils as ftu
 
 from flowtangent.data import units
 from flowtangent.core._component import Areas
-from flowtangent.components._wings import Wing, WingSegment, WingChords, WingDimensions, WingSweeps
+from flowtangent.components.wings import Wing, WingSegment, WingChords, WingDimensions, WingSweeps
 from flowtangent.components._airfoils import Airfoil
 
 from flowtangent.functional.aero.transonic import ensemble_CL_spline
@@ -43,7 +43,7 @@ from flowtangent.core._state import State
 from flowtangent.core._settings import Settings, AnalysisSettings
 from flowtangent.core._systems import System, Aircraft
 
-from flowtangent.core._state_data import Time
+from flowtangent.core.state_data import Time
 
 from flowtangent.solve.aero._vorjax import AnalyzeVORJAX, VORJAXSettings, InitializeVORJAX, PanelSettings, SupersonicSettings, CorrectionFactors
 from flowtangent.solve._settings import JacobianMap

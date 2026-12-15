@@ -137,7 +137,7 @@ def func_segmented_main_wing(
     dts = (drt - drc * dtc) / (dsp - dsr)  # Thickness slopes
 
     def span_integral(x, A=drt, B=dts, C=dsr) -> np.ndarray:
-        """Integrate the wing bending moment over a section
+        """Integrate the wing bending moment over a section.
 
         Assumptions:
             Linearly tapering thickness
@@ -157,7 +157,6 @@ def func_segmented_main_wing(
         Properties Used:
             N/A
         """
-
         # Shorthand Aliases/Redundant Calculations
         xsq = x**2
         xsqC = np.sqrt(1 - xsq)

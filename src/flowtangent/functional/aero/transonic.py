@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 @jax.jit
 def transonic_spline(M, M_sub, M_sup, val_sub, val_sup, grad_sub, grad_sup):
     """
-    Calculates a cubic hermite spline for blending subsonic and supersonic results, including peak at Mach 1.0
+    Calculates a cubic hermite spline for blending subsonic and supersonic results, including peak at Mach 1.0.
 
     M_test: The target Mach number inside the transonic zone
     M_sub, M_sup: The boundary Mach numbers (e.g., 0.85, 1.15)
@@ -52,13 +52,14 @@ def transonic_spline(M, M_sub, M_sup, val_sub, val_sup, grad_sub, grad_sup):
 
 @jax.jit
 def transonic_CL_spline(M, M_sub, M_sup, CL_sub, CL_sup):
-    """
-    Blends CL across transonic region using Prandt-Glauert/Ackeret derivative at M_sub/M_sup:
+    r"""
+    Blends CL across the transonic region using Prandtl-Glauert and Ackeret derivatives at M_sub/M_sup.
 
-    CL = CL0 / sqrt(1 - M_sub^2) -> dCL/dM_sub = CL * M_sub / (1 - M_sub^2)
-    CL = CL0 / sqrt(M_sup^2 - 1) -> dCL/dM_sup = -CL * M_sup / (M_sup^2 -1)
-    """
+    ### Mathematical Formulation
+    $$C_L = \frac{C_{L0}}{\sqrt{1 - M_{\text{sub}}^2}} \implies \frac{dC_L}{dM_{\text{sub}}} = \frac{C_L M_{\text{sub}}}{1 - M_{\text{sub}}^2}$$
 
+    $$C_L = \frac{C_{L0}}{\sqrt{M_{\text{sup}}^2 - 1}} \implies \frac{dC_L}{dM_{\text{sup}}} = -\frac{C_L M_{\text{sup}}}{M_{\text{sup}}^2 - 1}$$
+    """  # noqa: E501
     grad_sub = CL_sub * (M_sub / (1.0 - M_sub**2))
     grad_sup = -CL_sup * (M_sup / (M_sup**2 - 1.0))
 

@@ -29,14 +29,13 @@ import jax.numpy as jnp
 
 def initialize_altitude_differential(state: State, settings: Settings, system: System):
     """
-    Framework version of initialize_altitude_differential
+    Framework version of initialize_altitude_differential.
 
-    See Also
+    See Also:
     --------
     func_altitude_differential:
         Functional implementation which this method calls.
     """
-
     # Unpack state inputs
     t = state.time.dimensionless.control_points
     I = state.time.dimensionless.integrate

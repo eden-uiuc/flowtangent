@@ -33,8 +33,7 @@ def func_viscous_induced_drag(
     parasite_drag: float | jax.Array,
     viscous_lift_factor: float | jax.Array = 0.38,
 ):
-    """Evaluates viscous induced drag based on parasite drag and drag factor"""
-
+    """Evaluates viscous induced drag based on parasite drag and drag factor."""
     return viscous_lift_factor * parasite_drag * (CL**2)
 
 
@@ -53,8 +52,7 @@ def func_viscous_induced_drag(
     "state.aerodynamics.coefficients.drag.induced.viscous.total",
 )
 def compute_viscous_induced_drag(state: "State", system: "System", settings: "Settings"):
-    """Computes system and wing viscous induced drag"""
-
+    """Computes system and wing viscous induced drag."""
     # Total System
     CL_all = state.aerodynamics.coefficients.lift.total
     CDp_all = state.aerodynamics.coefficients.drag.parasite.total

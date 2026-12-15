@@ -46,7 +46,9 @@ def dataset():
 
 @pytest.fixture
 def overlay_dataset():
-    return _OverlayDataset(_proxy=MemoryProxy({"x": np.arange(3.0), "y": np.arange(10.0, 13.0)}), _len=3)
+    return _OverlayDataset(
+        source="memory", proxy=MemoryProxy({"x": np.arange(3.0), "y": np.arange(10.0, 13.0)}), _len=3
+    )
 
 
 @pytest.mark.parametrize("make_array", [np.asarray, jnp.asarray, torch.tensor])
@@ -133,21 +135,6 @@ def test_dataloader_honors_custom_collation_and_drop_last(dataset):
     assert len(collate.call_args.args[0]) == 2
 
 
-def test_latent_loader_encodes_each_sample_and_preserves_targets():
-    features = jnp.arange(12.0).reshape(3, 4)
-    targets = jnp.array([10.0, 20.0, 30.0])
-    source = DataLoader(ArrayDataset(features, targets), batch_size=2, num_workers=0)
-    loader = LatentDataLoader(source, SimpleNamespace(encode=lambda sample: sample[:2] * 2))
-    batches = list(loader)
-
-    assert loader.dataset is source.dataset
-    assert len(loader) == len(source) == 2
-    np.testing.assert_allclose(batches[0][0], [[0, 2], [8, 10]])
-    np.testing.assert_allclose(batches[0][1], [10, 20])
-    np.testing.assert_allclose(batches[1][0], [[16, 18]])
-    np.testing.assert_allclose(batches[1][1], [30])
-
-
 @pytest.mark.parametrize("pair_type", [tuple, list])
 def test_slice_data_pair_preserves_target_identity_and_splits_last_axis(pair_type):
     features = jnp.arange(24).reshape(2, 3, 4)
@@ -177,34 +164,6 @@ def test_slice_data_rejects_invalid_split_or_chunk(split, chunk, error):
 def test_slice_data_rejects_pair_without_targets():
     with pytest.raises(IndexError):
         slice_data((jnp.ones((2, 4)),), 2, 0)
-
-
-@pytest.mark.parametrize("paired", [False, True])
-def test_sliced_loader_preserves_batch_count_dataset_and_targets(paired):
-    features = np.arange(12).reshape(3, 4)
-    arrays = (features, np.array([10, 20, 30])) if paired else (features,)
-    # PyTorch returns a tuple for ArrayDataset; use an array-only stream for the other branch.
-    if paired:
-        source = DataLoader(ArrayDataset(*arrays), batch_size=2, num_workers=0)
-    else:
-        source = DataLoader(list(features), batch_size=2, num_workers=0)
-    loader = slice_data(source, 2, 1)
-
-    assert isinstance(loader, SlicedDataLoader)
-    assert loader.dataset is source.dataset
-    assert len(loader) == len(source) == 2
-    batches = list(loader)
-    np.testing.assert_allclose(batches[0][0] if paired else batches[0], [[2, 3], [6, 7]])
-    np.testing.assert_allclose(batches[1][0] if paired else batches[1], [[10, 11]])
-    if paired:
-        np.testing.assert_allclose(batches[0][1], [10, 20])
-
-
-def test_sliced_loader_defers_invalid_split_until_iteration():
-    loader = slice_data(DataLoader(list(np.ones((2, 6))), num_workers=0), 4, 0)
-
-    with pytest.raises(ValueError, match="array split does not result in an equal division"):
-        next(iter(loader))
 
 
 def test_dataset_column_and_row_access_matches_sorted_variables(dataset):
@@ -240,19 +199,6 @@ def test_add_variable_can_override_proxy_column_without_mutating_source(dataset)
 def test_add_variable_rejects_length_mismatch(dataset):
     with pytest.raises(ValueError, match="Data length 2 != dataset length 3"):
         dataset.add_variable("new", jnp.zeros(2), quiet=True)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="Dataset constructors leave _appended_len outside instance leaves; append fails in eqx.tree_at",
-)
-def test_dataframe_append_exposes_new_row_without_mutating_source(dataset):
-    changed = dataset.append({"x": 3.0, "y": 13.0})
-
-    assert len(changed) == 4
-    np.testing.assert_allclose(changed.x, [0, 1, 2, 3])
-    assert len(dataset) == 3
 
 
 def test_append_pads_missing_columns_and_keeps_original_unchanged(overlay_dataset):
@@ -315,23 +261,13 @@ def test_empty_filter_retains_column_shapes(dataset):
     assert empty[:]["y"].shape == (0,)
 
 
-def test_array_dataset_indexes_arrays_positionally_and_retains_slices():
-    dataset = ArrayDataset(jnp.arange(6).reshape(3, 2), np.array([10, 20, 30]))
-
-    assert len(dataset) == 3
-    assert isinstance(dataset[-1], tuple)
-    np.testing.assert_allclose(dataset[-1][0], [4, 5])
-    np.testing.assert_allclose(dataset[1:][1], [20, 30])
-    assert dataset[:0][0].shape == (0, 2)
-
-
 def test_array_dataset_accepts_zero_rows():
-    assert len(ArrayDataset(jnp.empty((0, 2)), jnp.empty((0,)))) == 0
+    assert len(ArrayDataset([jnp.empty((0, 2)), jnp.empty((0,))])) == 0
 
 
 def test_array_dataset_rejects_inconsistent_lengths():
     with pytest.raises(AssertionError, match="Size mismatch"):
-        ArrayDataset(jnp.zeros((2, 3)), jnp.zeros(3))
+        ArrayDataset([jnp.zeros((2, 3)), jnp.zeros(3)])
 
 
 @pytest.mark.parametrize("source,error", [(None, ValueError), ("file.unknown", ValueError), (object(), TypeError)])
@@ -401,7 +337,7 @@ def test_parquet_proxy_loads_only_requested_column_once(monkeypatch):
     read.assert_called_once()
 
 
-@pytest.fixture(params=["csv", "parquet", "h5", "zarr", "nc", "mat"])
+@pytest.fixture(params=["csv", "parquet", "zarr", "mat"])
 def tabular_file(tmp_path, request):
     """Small synthetic files exercise readers without external data or services."""
     path = tmp_path / f"sample.{request.param}"

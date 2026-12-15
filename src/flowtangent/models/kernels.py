@@ -5,7 +5,6 @@ import jax
 import jax.numpy as jnp
 
 from ..utils import Module
-from ..utils.typing import _
 
 
 class Kernel(Module):
@@ -36,8 +35,8 @@ class Kernel(Module):
 
 
 class SumKernel(Kernel):
-    k1: Kernel = _
-    k2: Kernel = _
+    k1: Kernel
+    k2: Kernel
 
     def __init__(self, k1: Kernel, k2: Kernel):
         self.k1 = k1
@@ -52,8 +51,8 @@ class SumKernel(Kernel):
 
 
 class ProductKernel(Kernel):
-    k1: Kernel = _
-    k2: Kernel = _
+    k1: Kernel
+    k2: Kernel
 
     def __init__(self, k1: Kernel, k2: Kernel):
         self.k1 = k1
@@ -68,8 +67,8 @@ class ProductKernel(Kernel):
 
 
 class ExponentiationKernel(Kernel):
-    kernel: Kernel = _
-    exponent: float = _
+    kernel: Kernel
+    exponent: float
 
     def __init__(self, kernel: Kernel, exponent: float):
         self.kernel = kernel
@@ -89,7 +88,7 @@ class ExponentiationKernel(Kernel):
 class ConstantKernel(Kernel):
     """Returns a constant value. Often used with ProductKernel to scale another kernel."""
 
-    constant_value: jax.Array = _
+    constant_value: jax.Array
 
     def __init__(self, constant_value: float = 1.0):
         self.constant_value = jnp.array([jnp.log(constant_value)])
@@ -102,13 +101,13 @@ class ConstantKernel(Kernel):
         return {"constant_value": jnp.exp(self.constant_value)}
 
 
-class WhiteKernel(Kernel):
+class White(Kernel):
     """
     White noise kernel. Returns noise_level if x1 == x2, else 0.
     In practice, usually added directly to the diagonal of the covariance matrix.
     """
 
-    noise_level: jax.Array = _
+    noise_level: jax.Array
 
     def __init__(self, noise_level: float = 1e-5):
         self.noise_level = jnp.array([jnp.log(noise_level)])
@@ -123,10 +122,10 @@ class WhiteKernel(Kernel):
         return {"noise_level": jnp.exp(self.noise_level)}
 
 
-class DotProductKernel(Kernel):
-    """Dot-product (linear) kernel: k(x, y) = sigma_0^2 + x * y"""
+class DotProduct(Kernel):
+    """Dot-product (linear) kernel: k(x, y) = sigma_0^2 + x * y."""
 
-    sigma_0: jax.Array = _
+    sigma_0: jax.Array
 
     def __init__(self, sigma_0: float = 1.0):
         self.sigma_0 = jnp.array([jnp.log(sigma_0)])
@@ -145,8 +144,8 @@ class PairwiseKernel(Kernel):
     Note: Some metrics may not yield positive-semidefinite matrices.
     """
 
-    metric: str = _
-    gamma: jax.Array = _
+    metric: str
+    gamma: jax.Array
 
     def __init__(self, metric: str = "linear", gamma: float = 1.0):
         self.metric = metric.lower()
@@ -174,8 +173,8 @@ class PairwiseKernel(Kernel):
 
 
 class RBFKernel(Kernel):
-    lengthscales: jax.Array = _
-    variance: jax.Array = _
+    lengthscales: jax.Array
+    variance: jax.Array
 
     def __init__(self, input_dim: int):
         self.lengthscales = jnp.zeros(input_dim)
@@ -191,32 +190,59 @@ class RBFKernel(Kernel):
         return {"lengthscales": jnp.exp(self.lengthscales), "variance": jnp.exp(self.variance)}
 
 
-class Matern52Kernel(Kernel):
-    lengthscales: jax.Array = _
-    variance: jax.Array = _
+class Matern52(Kernel):
+    lengthscales: jax.Array
+    variance: jax.Array
 
     def __init__(self, input_dim: int):
         self.lengthscales = jnp.zeros(input_dim)
         self.variance = jnp.zeros(1)
 
-    def __call__(self, x1, x2):
-        r = jnp.sqrt(jnp.sum(((x1 - x2) / jnp.exp(self.lengthscales)) ** 2, axis=-1) + 1e-8)
+    def __call__(self, x1: jax.Array, x2: jax.Array) -> jax.Array:
+        inv_ell = jnp.exp(-self.lengthscales)
+
+        # Fast exact path for 1D point pairs (D,) x (D,) -> scalar ()
+        if x1.ndim == 1 and x2.ndim == 1:
+            diff = (x1 - x2) * inv_ell
+            r = jnp.sqrt(jnp.sum(diff**2) + 1e-8)
+            sqrt5_r = jnp.sqrt(5.0) * r
+            return (
+                jnp.exp(jnp.atleast_1d(self.variance)[0]) * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2)) * jnp.exp(-sqrt5_r)
+            )
+
+        # 2D matrix GEMM path: promotes (D,) -> (1, D) if mixed 1D/2D, then squeezes back
+        x1_1d, x2_1d = (x1.ndim == 1), (x2.ndim == 1)
+        X1 = jnp.atleast_2d(x1)
+        X2 = jnp.atleast_2d(x2)
+
+        shift = jax.lax.stop_gradient(jnp.mean(X2, axis=0, keepdims=True))
+        s1 = (X1 - shift) * inv_ell[None, :]
+        s2 = (X2 - shift) * inv_ell[None, :]
+
+        sq_dist = jnp.sum(s1**2, axis=-1)[:, None] + jnp.sum(s2**2, axis=-1)[None, :] - 2.0 * (s1 @ s2.T)
+        r = jnp.sqrt(jnp.maximum(sq_dist, 0.0) + 1e-8)
         sqrt5_r = jnp.sqrt(5.0) * r
-        return jnp.exp(self.variance[0]) * (1.0 + sqrt5_r + (5.0 / 3.0) * r**2) * jnp.exp(-sqrt5_r)
+        K = jnp.exp(jnp.atleast_1d(self.variance)[0]) * (1.0 + sqrt5_r + (5.0 / 3.0) * (r**2)) * jnp.exp(-sqrt5_r)
+
+        if x1_1d:
+            return K[0, :]
+        if x2_1d:
+            return K[:, 0]
+        return K
 
     @property
     def theta(self):
         return {"lengthscales": jnp.exp(self.lengthscales), "variance": jnp.exp(self.variance)}
 
 
-class RationalQuadraticKernel(Kernel):
+class RationalQuadratic(Kernel):
     """
     Equivalent to adding together many RBF kernels with different lengthscales.
     Excellent for data featuring variations across multiple scales.
     """
 
-    lengthscale: jax.Array = _
-    alpha: jax.Array = _
+    lengthscale: jax.Array
+    alpha: jax.Array
 
     def __init__(self, lengthscale: float = 1.0, alpha: float = 1.0):
         self.lengthscale = jnp.array([jnp.log(lengthscale)])
@@ -233,14 +259,14 @@ class RationalQuadraticKernel(Kernel):
         return {"lengthscale": jnp.exp(self.lengthscale), "alpha": jnp.exp(self.alpha)}
 
 
-class ExpSineSquaredKernel(Kernel):
+class ExpSineSquared(Kernel):
     """
     Also known as the Periodic Kernel.
     Models functions that repeat themselves exactly.
     """
 
-    lengthscale: jax.Array = _
-    periodicity: jax.Array = _
+    lengthscale: jax.Array
+    periodicity: jax.Array
 
     def __init__(self, lengthscale: float = 1.0, periodicity: float = 1.0):
         self.lengthscale = jnp.array([jnp.log(lengthscale)])

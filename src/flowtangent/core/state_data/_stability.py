@@ -10,11 +10,11 @@
 
 # package imports
 
-from flowtangent.core._state_data import StateData
+from flowtangent.core.state_data import StateData
 
 # FlowTangent imports
 from ...utils import field
-from ...utils.typing import TimeScalar, _
+from ...utils.typing import TimeScalar
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Stability
@@ -28,7 +28,7 @@ class StaticCoeffs(StateData):
     This class encapsulates various aerodynamic coefficients and forces
     relevant to the static stability analysis of an aircraft.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the coefficient set.
@@ -51,7 +51,7 @@ class StaticCoeffs(StateData):
     e : jax.Array
         The Oswald efficiency factor. Shape: (1, 1)
 
-    Notes
+    Notes:
     -----
     All coefficient arrays are initialized as 1x1 numpy arrays with zero values.
     These can be updated with actual coefficient values during analysis.
@@ -60,18 +60,18 @@ class StaticCoeffs(StateData):
     # Attribute     Type        Default Value
     name: str = field("Static Stability Coefficients", static=True)
 
-    lift: TimeScalar = _
-    drag: TimeScalar = _
+    lift: TimeScalar
+    drag: TimeScalar
 
-    X: TimeScalar = _
-    Y: TimeScalar = _
-    Z: TimeScalar = _
+    X: TimeScalar
+    Y: TimeScalar
+    Z: TimeScalar
 
-    L: TimeScalar = _
-    M: TimeScalar = _
-    N: TimeScalar = _
+    L: TimeScalar
+    M: TimeScalar
+    N: TimeScalar
 
-    e: TimeScalar = _
+    e: TimeScalar
 
 
 class StaticForces(StateData):
@@ -81,7 +81,7 @@ class StaticForces(StateData):
     This class encapsulates the static forces that are relevant to aircraft
     stability analysis, including lift, drag, and forces in the X, Y, and Z directions.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the static forces set. Default is 'Static Stability Forces'.
@@ -96,7 +96,7 @@ class StaticForces(StateData):
     Z : jax.Array
         The force in the Z-direction. Shape: (1, 1)
 
-    Notes
+    Notes:
     -----
     All force arrays are initialized as 1x1 numpy arrays with zero values.
     These can be updated with actual force values during analysis.
@@ -105,12 +105,12 @@ class StaticForces(StateData):
     # Attribute     Type        Default Value
     name: str = field("Static Stability Forces", static=True)
 
-    lift: TimeScalar = _
-    drag: TimeScalar = _
+    lift: TimeScalar
+    drag: TimeScalar
 
-    X: TimeScalar = _
-    Y: TimeScalar = _
-    Z: TimeScalar = _
+    X: TimeScalar
+    Y: TimeScalar
+    Z: TimeScalar
 
 
 class StaticMoments(StateData):
@@ -120,7 +120,7 @@ class StaticMoments(StateData):
     This class encapsulates the static moments that are relevant to aircraft
     stability analysis, including rolling, pitching, and yawing moments.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the static moments set. Default is 'Static Stability Moments'.
@@ -131,7 +131,7 @@ class StaticMoments(StateData):
     N : jax.Array
         The yawing moment. Shape: (1, 1)
 
-    Notes
+    Notes:
     -----
     All moment arrays are initialized as 1x1 numpy arrays with zero values.
     These can be updated with actual moment values during analysis.
@@ -140,9 +140,9 @@ class StaticMoments(StateData):
     # Attribute     Type        Default Value
     name: str = field("Static Stability Moments", static=True)
 
-    L: TimeScalar = _
-    M: TimeScalar = _
-    N: TimeScalar = _
+    L: TimeScalar
+    M: TimeScalar
+    N: TimeScalar
 
 
 class Sensitivities(StateData):
@@ -198,27 +198,27 @@ class Sensitivities(StateData):
     name: str = field("Coefficient Static Stability Derivatives", static=True)
 
     # Throttle Derivative
-    throttle: TimeScalar = _
+    throttle: TimeScalar
 
     # Stability Axis Derivatives
-    beta: TimeScalar = _
-    alpha: TimeScalar = _
+    beta: TimeScalar
+    alpha: TimeScalar
 
-    delta_a: TimeScalar = _
-    delta_e: TimeScalar = _
-    delta_r: TimeScalar = _
-    delta_f: TimeScalar = _
-    delta_s: TimeScalar = _
+    delta_a: TimeScalar
+    delta_e: TimeScalar
+    delta_r: TimeScalar
+    delta_f: TimeScalar
+    delta_s: TimeScalar
 
     # Body Axis Derivatives
 
-    u: TimeScalar = _
-    v: TimeScalar = _
-    w: TimeScalar = _
+    u: TimeScalar
+    v: TimeScalar
+    w: TimeScalar
 
-    p: TimeScalar = _
-    q: TimeScalar = _
-    r: TimeScalar = _
+    p: TimeScalar
+    q: TimeScalar
+    r: TimeScalar
 
 
 class StaticDerivatives(StateData):
@@ -279,13 +279,13 @@ class Static(StateData):
     coefficients: StaticCoeffs = field(StaticCoeffs)
     derivatives: StaticDerivatives = field(StaticDerivatives)
 
-    static_margin: TimeScalar = _
-    neutral_point: TimeScalar = _
-    spiral_criteria: TimeScalar = _
+    static_margin: TimeScalar
+    neutral_point: TimeScalar
+    spiral_criteria: TimeScalar
 
-    pitch_rate: TimeScalar = _
-    roll_rate: TimeScalar = _
-    yaw_rate: TimeScalar = _
+    pitch_rate: TimeScalar
+    roll_rate: TimeScalar
+    yaw_rate: TimeScalar
 
 
 class Dynamic(StateData):

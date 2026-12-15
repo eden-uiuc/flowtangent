@@ -340,9 +340,9 @@ class Residual(Module):
         has_func = self.value_func is not None
 
         if has_path and has_func:
-            raise ValueError(f"Residual '{self.name}' cannot have both a state_path and a value_func defined.")
+            warnings.warn(f"Residual '{self.name}' cannot have both a state_path and a value_func defined.")
         if not has_path and not has_func:
-            raise ValueError(f"Residual '{self.name}' must have either a state_path or a value_func defined.")
+            warnings.warn(f"Residual '{self.name}' must have either a state_path or a value_func defined.")
 
     def get_value(self, state: "State") -> ftu.TimeScalar | ftu.ScalarFloat:
         if self.state_path is not None:
@@ -367,7 +367,7 @@ class ImplicitAnalysis(Process):
     def __init__(
         self,
         analyze: Process = Process(name="Implicit Analysis Forward Pass"),
-        name: ftu.NameType = "ImplicitAnalysis",
+        name: str | None = "ImplicitAnalysis",
         solver: Any | str = optx.LevenbergMarquardt,
         solver_options: Optional[dict] = None,
         variables: tuple[Variable, ...] = (),
@@ -450,7 +450,6 @@ class ImplicitAnalysis(Process):
         """
         Checks that the number of active variables is equal to the number of active dynamics residuals.
         """
-
         valid_variables = len(self.variables) == len(self.residuals)
 
         if settings.verbose:
@@ -664,7 +663,7 @@ class ImplicitAnalysis(Process):
 
             @contextlib.contextmanager
             def track_jax_cache():
-                "Check JAX logs to read the cache status."
+                """Check JAX logs to read the cache status."""
                 stream = io.StringIO()
                 handler = logging.StreamHandler(stream)
                 logger = logging.getLogger("jax._src.compiler")

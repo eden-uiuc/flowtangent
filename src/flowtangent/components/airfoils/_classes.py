@@ -10,12 +10,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np  # For loading from disk
 import plotly.graph_objects as go
+import plotly.io as pio
 
 # FlowTangent imports
-from flowtangent.utils import empty_array, field
+from flowtangent.utils import empty_array
 
 from ...core._component import Component
-from ...plots import plot_airfoil, styles
+from ...plots import airfoil as plot_airfoil
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Airfoil
@@ -24,7 +25,6 @@ from ...plots import plot_airfoil, styles
 
 @total_ordering
 class Airfoil(Component):
-    name: str = field("Airfoil", static=True)
     source_file: Optional[str | Path] = None
 
     thickness_to_chord: float = 0.0
@@ -70,7 +70,7 @@ class Airfoil(Component):
         design_cl: First digit * 0.15 (e.g., '2' -> 0.3)
         p_idx: Second digit (1 through 5, e.g., '3' -> 3)
         q_val: Third digit (0 for normal, 1 for reflexed)
-        t: Last two digits / 100 (e.g., '12' -> 0.12)
+        t: Last two digits / 100 (e.g., '12' -> 0.12).
         """
         theta = jnp.linspace(0, jnp.pi, n_points)
         x = 0.5 * (1 - jnp.cos(theta))
@@ -277,7 +277,6 @@ class Airfoil(Component):
         Converts all inputs to standard Selig topology before utilizing
         the JAX-native interpolator.
         """
-
         file_path = Path(file_path)
 
         with open(file_path, "r") as f:
@@ -405,7 +404,7 @@ class Airfoil(Component):
         show_markers: bool = False,
         show_raw: bool = False,
         show_camber: bool = False,
-        theme: go.layout.Template | str = styles.nord_dark,
+        theme: Optional[go.layout.Template | str] = None,
         save_path: Optional[str] = None,
         show: bool = False,
     ) -> go.Figure:
@@ -418,7 +417,7 @@ class Airfoil(Component):
             show_markers=show_markers,
             show_raw=show_raw,
             show_camber=show_camber,
-            theme=theme,
+            theme=theme if theme is not None else pio.templates.default,
             save_path=save_path,
             show=show,
         )

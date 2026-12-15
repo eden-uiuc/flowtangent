@@ -32,14 +32,13 @@ def func_landing_gear(MTOW: float, lg_wt_factor: float = 0.04):
 
 def landing_gear(state: "State", system: "Aircraft", settings: "Settings"):
     """
-    Framework version of landing_gear
+    Framework version of landing_gear.
 
-    See Also
+    See Also:
     --------
     func_landing_gear:
         Functional implementation which this method calls.
     """
-
     lg_mass = func_landing_gear(system.mass_properties.max_takeoff)
 
     updated_system = update(system, "landing_gear.mass_properties.total", lg_mass)

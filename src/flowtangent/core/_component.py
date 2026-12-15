@@ -33,7 +33,7 @@ from ..utils import Module, field, static_field, update
 
 class Fineness(Module):
     """
-    Component fineness ratios
+    Component fineness ratios.
     """
 
     effective: float = 1.0

@@ -37,7 +37,6 @@ def flight_dynamics_residuals(
     """
     Calculates the residuals from the flight dynamics equations.
     """
-
     active_residuals = state.dynamics.get_active_residuals()
     force_residuals = [res for res in active_residuals if "force" in res.name]
     moment_residuals = [res for res in active_residuals if "moment" in res.name]

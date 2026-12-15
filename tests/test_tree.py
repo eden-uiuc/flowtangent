@@ -225,8 +225,9 @@ def test_is_equivalent_does_not_accept_string_arrays_as_numeric_leaves():
         is_equivalent({"x": np.array(["label"])}, {"x": np.array(["label"])})
 
 
-def test_is_equivalent_cannot_convert_traced_equality_to_python_bool():
-    with pytest.raises(jax.errors.TracerBoolConversionError):
+def test_is_equivalent_rejects_jit_tracers():
+    """Host-side `is_equivalent` returns a Python bool and must raise on dynamic JIT tracers."""
+    with pytest.raises((jax.errors.TracerArrayConversionError, jax.errors.TracerBoolConversionError)):
         jax.jit(lambda array: is_equivalent({"x": array}, {"x": jnp.ones(2)}))(jnp.ones(2))
 
 

@@ -25,7 +25,7 @@ class Solid(Module):
 
 class Aluminum(Solid):
     """
-    Physical Constants Specific to 6061-T6 Aluminum
+    Physical Constants Specific to 6061-T6 Aluminum.
 
     Source:
             Cao W, Zhao C, Wang Y, et al. Thermal modeling of full-size-scale cylindrical battery pack cooled

@@ -36,7 +36,7 @@ def func_horizontal_tail(
     main_wing_mean_aerodynamic_chord: float,
     moment_arm_length: float,
 ):
-    """Calculate the weight of the horizontal tail in a standard configuration
+    """Calculate the weight of the horizontal tail in a standard configuration.
 
     Assumptions:
         calculated weight of the horizontal tail including the elevator
@@ -63,7 +63,6 @@ def func_horizontal_tail(
     Properties Used:
         N/A
     """
-
     # Unit Conversion
 
     b = wingspan / units.ft

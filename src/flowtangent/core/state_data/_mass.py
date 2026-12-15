@@ -11,11 +11,11 @@
 # package imports
 
 
-from flowtangent.core._state_data import StateData
+from flowtangent.core.state_data import StateData
 
 # FlowTangent imports
 from ...utils import field
-from ...utils.typing import TimeScalar, TimeVector3, _
+from ...utils.typing import TimeScalar, TimeVector3
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  Mass
@@ -29,7 +29,7 @@ class Mass(StateData):
     This class extends the Conditions base class to specifically handle mass-related
     parameters and calculations.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the mass conditions.
@@ -45,7 +45,7 @@ class Mass(StateData):
     breakdown : Conditions
         A nested Conditions object representing the breakdown of mass components.
 
-    Notes
+    Notes:
     -----
     All attributes are initialized using default factories to ensure each instance
     has its own copy of mutable objects.
@@ -54,10 +54,10 @@ class Mass(StateData):
     # Attribute             Type        Default Value
     name: str = field("Mass Conditions", static=True)
 
-    total: TimeScalar = _
-    rate_of_change: TimeScalar = _
-    volume: TimeScalar = _
-    density: TimeScalar = _
-    center_of_gravity: TimeVector3 = _
+    total: TimeScalar
+    rate_of_change: TimeScalar
+    volume: TimeScalar
+    density: TimeScalar
+    center_of_gravity: TimeVector3
 
     breakdown: StateData = field(lambda: StateData(name="Mass Breakdown"))

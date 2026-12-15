@@ -16,14 +16,14 @@ import jax.numpy as jnp
 import flowtangent.utils as ftu
 
 from flowtangent.framework import Process, State, Settings
-from flowtangent.core._state_data import Time
+from flowtangent.core.state_data import Time
 from flowtangent.core._systems import Aircraft, VehicleEnvelope, AircraftMassProperties
 from flowtangent.framework.simulation.segments import Segment
 from flowtangent.framework.simulation.segments.profiles import (ConstantAltitude, AltitudeChange,  # Position Profiles
                                                          ConstantSpeed,                     # Speed Profiles
                                                          ConstantAltitudeChangeRate,        # Velocity Profiles
                                                          FixedDistance, FixedTime,)         # Duration Profiles
-from flowtangent.core._state_data._controls import Control
+from flowtangent.core.state_data._controls import Control
 from flowtangent.framework.analyses.aero.VORJAX import VORJAX_Settings, Vortices, InitializeVORJAX, ComputeVORJAX
 from trace.framework.analyses.energy.sizing import update_design_parameters
 from flowtangent.framework.analyses.energy import build_analysis_from_network

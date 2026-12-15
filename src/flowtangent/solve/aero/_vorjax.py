@@ -26,21 +26,15 @@ from typing import Any, Iterable, Optional
 import equinox as eqx
 import jax
 import jax.numpy as jnp
-
-# package imports
-import sklearn
 from beartype.typing import Callable
 
-from ...components._wings import Wing, WingSegment, WingSweeps
+from ...components.wings import Wing, WingSegment, WingSweeps
 from ...core._processes import Process, ProcessStep, array_barrier
 from ...data import units as U  # noqa: N812
 from ...functional.aero.shocks import oblique_shock, theta_beta_mach
 from ...functional.aero.transonic import ensemble_CL_spline, peaked_CL_spline
 from ...sim.initialize import initialize_aerodynamics
 from ...utils import Module, TreePath, field, io, method_field, static_field, update
-from ...utils.typing import _
-
-# FT imports
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  API Setup
@@ -68,7 +62,6 @@ def initialize_VORJAX_data(state: State, system: Aircraft, settings: Settings):
     Parses the vehicle geometry to find the primary reference parameters
     and packs them into JAX arrays for the VLM solver.
     """
-
     if "VORJAX" not in settings.analysis.aerodynamics.__class__.__name__:
         raise ValueError(
             "settings.analysis.aerodynamics are not VORJAX Settings."
@@ -250,7 +243,7 @@ class LatticeData(Module):
 
     @property
     def bound_vortex_A(self):
-        """Returns the vortex endpoint with the strictly smaller Y-coordinate for VIC calculation"""
+        """Returns the vortex endpoint with the strictly smaller Y-coordinate for VIC calculation."""
         left = self.bound_vortex_left
         right = self.bound_vortex_right
 
@@ -259,7 +252,7 @@ class LatticeData(Module):
 
     @property
     def bound_vortex_B(self):
-        """Returns the bound vortex endpoint with the strictly larger Y-coordinate for VIC calculation"""
+        """Returns the bound vortex endpoint with the strictly larger Y-coordinate for VIC calculation."""
         left = self.bound_vortex_left
         right = self.bound_vortex_right
 
@@ -328,7 +321,6 @@ class LatticeData(Module):
 
 def mirror_lattice(lat: LatticeData) -> LatticeData:
     """Creates the symmetric left-side counterpart of a right-side wing."""
-
     # 1. Flip the Y coordinates (Index 1)
     flipped_verts = lat.panel_vertices.at[:, :, 1].multiply(-1.0)
 
@@ -420,12 +412,12 @@ def merge_lattices(lat_list: list[LatticeData]) -> LatticeData:
 class VORJAXData(Module):
     lattice: LatticeData = field(LatticeData)
 
-    VICs: jax.Array = _
-    boundary_conditions: jax.Array = _
-    relative_velocity: jax.Array = _
-    singularities: jax.Array = _
-    Gamma: jax.Array = _
-    dCp: jax.Array = _  # noqa: N815
+    VICs: jax.Array
+    boundary_conditions: jax.Array
+    relative_velocity: jax.Array
+    singularities: jax.Array
+    Gamma: jax.Array
+    dCp: jax.Array  # noqa: N815
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -435,7 +427,6 @@ class VORJAXData(Module):
 
 def convert_to_segmented_wing(wing):
     """Returns a tuple of (root_segment, tip_segment) for unsegmented wings."""
-
     # If it already has segments, just return them as-is
     if hasattr(wing, "segments") and len(wing.segments) > 0:
         return wing.segments
@@ -948,8 +939,14 @@ def generate_topology(state: State, system: System, settings: Settings) -> tuple
 @io.outputs("system.analysis_data.lattice")
 def update_mesh(state: State, system: System, settings: Settings) -> tuple[State, System, Settings]:
 
-    N_idx = 0
-    S_idx = 0
+    # --- 1. Create accumulation lists ---
+    acc_vertices = []
+    acc_camber = []
+    acc_surf_id = []
+    acc_cs_id = []
+    acc_is_le = []
+    acc_is_te = []
+    acc_wedge = []
 
     for wing_idx, wing in enumerate(system.wings):
         interval_data, strip_interval_map = find_intervals(wing)
@@ -1039,79 +1036,49 @@ def update_mesh(state: State, system: System, settings: Settings) -> tuple[State
 
         # Flatten and pack into VortexDistribution ---------------------------------------------------------------------
         flat_vertices = (morph_results + wing.origin).reshape(-1, 4, 3)
-        N = flat_vertices.shape[0]
-        lat_old = system.analysis_data.lattice
+        camber_flat = camber_slopes.reshape(-1)
+        surf_id = jnp.full(flat_vertices.shape[0], wing_idx, dtype=jnp.int32)
+        cs_id_flat = panel_cs_id.reshape(-1)
+        le_flat = jnp.zeros_like(xi_mid, dtype=bool).at[:, 0].set(True).reshape(-1)
+        te_flat = jnp.zeros_like(xi_mid, dtype=bool).at[:, -1].set(True).reshape(-1)
+        wedge_flat = strip_wedge_angle.reshape(-1)
 
-        # Panel indexing
-        p_start = N_idx
-        p_end = N_idx + N
-
-        # Strip Indexing
-        LE_idx = jnp.zeros_like(xi_mid, dtype=bool).at[:, 0].set(True).reshape(-1)
-        TE_idx = jnp.zeros_like(xi_mid, dtype=bool).at[:, -1].set(True).reshape(-1)
-        N_s = jnp.sum(LE_idx)
-
-        s_start = S_idx
-        s_end = S_idx + N_s
-
-        latPath = lambda attr_name, val: TreePath(path=attr_name, path_slice=slice(p_start, p_end), value=val)
-        stripPath = lambda attr_name, val: TreePath(path=attr_name, path_slice=slice(s_start, s_end), value=val)
-
-        lat = update(
-            lat_old,
-            (
-                latPath("panel_vertices", flat_vertices),
-                latPath("camber_slopes", camber_slopes.reshape(-1)),
-                latPath("surface_id", jnp.full(flat_vertices.shape[0], wing_idx, dtype=jnp.int32)),
-                latPath("control_surface_id", panel_cs_id.reshape(-1)),
-                latPath("is_leading_edge", LE_idx),
-                latPath("is_trailing_edge", TE_idx),
-                stripPath("wedge_angles", strip_wedge_angle.reshape(-1)),
-            ),
-        )
-
-        updated_system = update(system, TreePath(("analysis_data.lattice"), lat))
+        # --- Append local arrays to accumulation lists ---
+        acc_vertices.append(flat_vertices)
+        acc_camber.append(camber_flat)
+        acc_surf_id.append(surf_id)
+        acc_cs_id.append(cs_id_flat)
+        acc_is_le.append(le_flat)
+        acc_is_te.append(te_flat)
+        acc_wedge.append(wedge_flat)
 
         if wing.symmetric:
             flipped_verts = flat_vertices.at[:, :, 1].multiply(-1.0)
             mirrored_verts = flipped_verts[:, jnp.array([3, 2, 1, 0]), :]
 
-            # Mirror Panel Indexing
-            m_p_start = p_end
-            m_p_end = m_p_start + N
+            acc_vertices.append(mirrored_verts)
+            acc_camber.append(camber_flat)
+            acc_surf_id.append(surf_id)
+            acc_cs_id.append(cs_id_flat)
+            # Leading/Trailing edge flags for symmetric half
+            acc_is_le.append(le_flat)
+            acc_is_te.append(te_flat)
+            acc_wedge.append(wedge_flat)
 
-            # Mirror Strip Indexing
-            m_s_start = S_idx + N_s
-            m_s_end = m_s_start + N_s
+        lat = update(
+            system.analysis_data.lattice,
+            (
+                TreePath("panel_vertices", jnp.concatenate(acc_vertices, axis=0)),
+                TreePath("camber_slopes", jnp.concatenate(acc_camber, axis=0)),
+                TreePath("surface_id", jnp.concatenate(acc_surf_id, axis=0)),
+                TreePath("control_surface_id", jnp.concatenate(acc_cs_id, axis=0)),
+                TreePath("is_leading_edge", jnp.concatenate(acc_is_le, axis=0)),
+                TreePath("is_trailing_edge", jnp.concatenate(acc_is_te, axis=0)),
+                TreePath("wedge_angles", jnp.concatenate(acc_wedge, axis=0)),
+            ),
+        )
 
-            m_latPath = lambda attr_name, val: TreePath(path=attr_name, path_slice=slice(m_p_start, m_p_end), value=val)
-            m_stripPath = lambda attr_name, val: TreePath(
-                path=attr_name, path_slice=slice(m_s_start, m_s_end), value=val
-            )
-
-            lat_old = updated_system.analysis_data.lattice
-            lat = update(
-                updated_system.analysis_data.lattice,
-                (
-                    TreePath("panel_vertices", path_slice=slice(m_p_start, m_p_end), value=mirrored_verts),
-                    m_latPath("camber_slopes", camber_slopes.reshape(-1)),
-                    m_latPath("surface_id", jnp.full(flat_vertices.shape[0], wing_idx, dtype=jnp.int32)),
-                    m_latPath("control_surface_id", panel_cs_id.reshape(-1)),
-                    m_latPath("is_leading_edge", jnp.zeros_like(xi_mid, dtype=bool).at[:, 0].set(True).reshape(-1)),
-                    m_latPath("is_trailing_edge", jnp.zeros_like(xi_mid, dtype=bool).at[:, -1].set(True).reshape(-1)),
-                    m_stripPath("wedge_angles", strip_wedge_angle.reshape(-1)),
-                ),
-            )
-
-            N_idx = m_p_end + N
-            S_idx = m_s_end
-        else:
-            N_idx += N
-            S_idx += N_s
-
-        # Preserve both halves, and carry this wing's mesh into the next update.
-        updated_system = update(updated_system, TreePath("analysis_data.lattice", lat))
-        system = updated_system
+        updated_system = update(system, TreePath(("analysis_data.lattice"), lat))
 
     return state, updated_system, settings
 
@@ -1130,7 +1097,6 @@ def update_mesh(state: State, system: System, settings: Settings) -> tuple[State
 )
 def check_freestream(state: State, system: Aircraft, settings: Settings):
     """Unpacks PyTrees, calls pure math, repacks PyTrees."""
-
     velocity = state.frames.inertial.velocity_vector
 
     safe_velocity = jnp.where(velocity == 0.0, 1e-6, velocity)
@@ -1169,10 +1135,9 @@ def check_freestream(state: State, system: Aircraft, settings: Settings):
 def compute_boundary_conditions(state: State, system: Aircraft, settings: Settings):
     """
     Computes the Neumann boundary condition (RHS) for the VLM.
-    RHS = (V_freestream + V_rotation + V_wake) @ n
+    RHS = (V_freestream + V_rotation + V_wake) @ n.
     """
-
-    vlm_settings: "VORJAXSettings" = settings.analysis.aerodynamics  # type: ignore
+    vlm_settings: VORJAXSettings = settings.analysis.aerodynamics  # type: ignore
     lat: LatticeData = system.analysis_data.lattice  # type: ignore
 
     # Extract State Conditions
@@ -1437,9 +1402,8 @@ def supersonic_induction(
 def compute_C_ij(lat, Mach):
     """
     Computes the Aerodynamic Influence Coefficient matrix C_ij.
-    Output Shape: (n_time, N, N, 3)
+    Output Shape: (n_time, N, N, 3).
     """
-
     # Unpack Vortex Distribution Data ----------------------------------------------------------------------------------
     vortex_A = lat.bound_vortex_A.astype(jnp.float32)
     vortex_B = lat.bound_vortex_B.astype(jnp.float32)
@@ -1642,7 +1606,6 @@ def compute_induced_velocity(state: State, system: Aircraft, settings: Settings)
 )
 def compute_vortex_strength(state: State, system: Aircraft, settings: Settings):
     """Solves the linear system A * GAMMA = RHS for the vortex strengths."""
-
     analysis: VORJAXData = system.analysis_data  # type: ignore
     lat = analysis.lattice
 
@@ -1730,7 +1693,7 @@ def apply_aerodynamic_forces(state: State, system: Aircraft, settings: Settings)
 def compute_pressure_coefficients(lat, v_total, Gamma, v_inf):
     """
     Computes the differential pressure coefficient (Delta C_P) for all panels.
-    Input shapes: v_total (n_time, N, 3), GAMMA (n_time, N)
+    Input shapes: v_total (n_time, N, 3), GAMMA (n_time, N).
     """
     # Local Velocity Components (normalized by V_inf) ------------------------------------------------------------------
     Vx_local = v_total[:, :, 0] / v_inf
@@ -1805,7 +1768,6 @@ def compute_pressure_coefficients(lat, v_total, Gamma, v_inf):
 )
 def compute_panel_pressures(state: State, system: Aircraft, settings: Settings):
     """Calculates the differential pressure coefficient (Delta C_P) for all VLM panels."""
-
     analysis: VORJAXData = system.analysis_data  # type: ignore
     lat = analysis.lattice
 
@@ -1871,7 +1833,6 @@ def _compute_aerodynamic_coefficients(lat, dCp, Gamma, state, system, settings):
     """
     Computes CL, CD, C_m, CY_body, Cl, Cn and induced drag using the unstructured lat mesh.
     """
-
     vlm_settings = settings.analysis.aerodynamics
 
     alpha = state.aerodynamics.angles.alpha
@@ -2139,7 +2100,6 @@ def _compute_aerodynamic_coefficients(lat, dCp, Gamma, state, system, settings):
 )
 def compute_coefficients(state: State, system: Aircraft, settings: Settings):
     """Final VLM step to extract global coefficients and append to State."""
-
     analysis: VORJAXData = system.analysis_data  # type: ignore
 
     CL, CDi_far, CDi_near, CX, CY, CZ, C_l, C_m, C_n = _compute_aerodynamic_coefficients(
@@ -2237,7 +2197,7 @@ class FormFactors(Module):
 
 
 class SurrogateSettings(Module):
-    surrogate: Optional[Any] = field(sklearn.gaussian_process.GaussianProcessRegressor, static=True)
+    surrogate: Optional[Any] = None
 
     blend_transonic: bool = True
 
@@ -2290,7 +2250,6 @@ class PanelSettings(Module):
 
     def __post_init__(self):
         """Validates discretization inputs and resolves global vs separate routing."""
-
         if self.chordwise_cosine:
             warnings.warn("Chordwise cosine spacing is currently unsupported. Defaulting to linear spacing.")
             object.__setattr__(self, "chordwise_cosine", False)
@@ -2412,8 +2371,8 @@ class VORJAX(Process):
     name: str = static_field("Aerodynamics")
     steps: tuple = field(lambda: (InitializeVORJAX(), AnalyzeVORJAX()))
 
-    initialize: Process = _
-    analyze: Process | tuple = _
+    initialize: Process
+    analyze: Process | tuple
 
     def __init__(self, name: str = "Aerodynamics", steps: Optional[tuple] = None, remesh: bool = True) -> None:
 

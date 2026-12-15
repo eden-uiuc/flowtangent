@@ -27,7 +27,7 @@ import jax
 # FlowTangent imports
 from ...data import units
 from ...data.atmospheres import USStandard1976
-from ...utils import Module, NameType, field, static_field, update
+from ...utils import Module, field, static_field, update
 from .lines import PACTLine
 from .nodes import BleedFlow, GraphDomain, PACTNode
 
@@ -105,7 +105,7 @@ def _resolve_namespaces(node, parent_prefix=""):
 
 
 class PACTNetwork[DesignType: NetworkParameters](PACTNode):
-    name: NameType = static_field("Network")
+    name: str | None = static_field("Network")
     network_id: str = static_field("network")
 
     nodes: dict[str, "PACTNode"] = field(dict)
@@ -181,8 +181,8 @@ class PACTNetwork[DesignType: NetworkParameters](PACTNode):
 
     def _update_node_topology(self) -> PACTNetwork:
         """The single entry point to finalize the network for execution.
-        Use after running initialize_energy so parts are properly ID'd."""
-
+        Use after running initialize_energy so parts are properly ID'd.
+        """
         balanced_network = self._rebalance_flow_splitters()
         updated_network = balanced_network._get_all_nodes()
         dependency_graph = {ID: set([i.network_id for i in node.inputs]) for ID, node in updated_network.nodes.items()}

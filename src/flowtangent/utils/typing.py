@@ -12,27 +12,13 @@ Dimension Glossary:
 """
 
 # ruff: noqa: F722
-from typing import Any, Optional, Union, cast
+from typing import Any, Optional, Union
 
 from jaxtyping import Array, Bool, Float, Int, Shaped
 
 from .tree import TreePath
 
-
-class _Placeholder:
-    """Sentinel class used by `StateDataMeta` to detect uninitialized attributes."""
-
-    pass
-
-
-_ = cast(Any, _Placeholder())
-"""Any: A singleton instance of `_Placeholder` used as a default assignment `_ = _` to trigger array generation."""
-
 # FT Metatypes
-
-NameType = Union[str, None]
-"""Union[str, None]: Dummy type to allow names to be defaulted to \\
-    None for modules while still being parsed by registry."""
 
 TreePathLike = Union[TreePath, str, tuple[tuple | str | TreePath, Any, Optional[slice]]]
 """Union[TreePath, str, tuple]: Represents a valid selector for traversing and updating Equinox module trees."""
@@ -72,8 +58,6 @@ AnyArray = Shaped[Array, "..."]
 """Shaped[Array, "..."]: Any JAX array of any shape and dtype."""
 
 __all__ = [
-    "_",
-    "NameType",
     "TreePathLike",
     "ScalarFloat",
     "ScalarInt",

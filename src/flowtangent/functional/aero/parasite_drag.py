@@ -34,8 +34,7 @@ from .friction import func_flat_plate_friction
 def func_wing_parasite_drag(
     Re, M, T, x_tu, x_tl, w_mac, w_sweep, w_tc, S_ref, S_wet, form_factor=1.1, M_low=0.91, M_high=0.99
 ):
-    """Computes the parasite drag due to wings"""
-
+    """Computes the parasite drag due to wings."""
     # Reynolds number
     Re_w = Re * w_mac
 
@@ -73,7 +72,6 @@ def func_tube_fuselage_parasite_drag(
     Re, M, T, S_ref, S_wet, fuselage_length, fuselage_diameter, form_factor=2.3, M_low=0.91, M_high=0.99
 ):
     """Computes the parasite drag of a tube fuselage."""
-
     # Transonic form factor effects
     aspect_ratio = fuselage_diameter / fuselage_length
 
@@ -120,7 +118,6 @@ def func_nacelle_parasite_drag(
     has_pylon=True,
 ):
     """Computes the parasite drag due to a nacelle."""
-
     Re_l = Re * nacelle_length
 
     cf, k_comp, k_reyn = func_flat_plate_friction(Re_l, M, T)
@@ -176,7 +173,6 @@ def func_nacelle_parasite_drag(
 )
 def compute_parasite_drag(state: "State", system: "Aircraft", settings: "Settings"):
     """Computes whole aircraft parasite drag."""
-
     updated_state = state
     aero_settings = settings.analysis.aerodynamics
 

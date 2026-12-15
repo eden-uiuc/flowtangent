@@ -28,7 +28,7 @@ import jax
 import jax.numpy as jnp
 
 from flowtangent.core._processes import null_step
-from flowtangent.core._state_data._controls import Control, Residual
+from flowtangent.core.state_data._controls import Control, Residual
 from flowtangent.framework import Process, ProcessStep
 from flowtangent.framework.simulation.initialize import *  # noqa: F403
 from flowtangent.framework.simulation.update import *  # noqa: F403
