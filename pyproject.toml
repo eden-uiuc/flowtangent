@@ -9,59 +9,74 @@ description = "A differentiable, GPU-accelerated aerospace systems design enviro
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "blackjax",
     "beartype",
+    "blackjax",
     "equinox",
     "jax",
     "jaxtyping",
     "matplotlib",
     "networkx",
-    "numcodecs",
     "numpy",
+    "optax",
     "optimistix",
     "orjson",
     "pandas",
-    "plotly",
-    "kaleido",
+    "safetensors",
     "scikit-learn",
     "scipy",
-    "torch",
     "tqdm",
-    "zarr",
-    "dask",
-    "pyarrow",
-    "h5py",
-    "netcdf4",
-    "optax",
-    "polars",
-    "xarray",
 ]
 
 [project.optional-dependencies]
+# Heavy dataset & out-of-core I/O stack (`pip install "flowtangent[data]"`)
+data = [
+    "dask",
+    "h5py",
+    "netcdf4",
+    "numcodecs",
+    "polars",
+    "pyarrow",
+    "torch",
+    "xarray",
+    "zarr",
+]
+# Interactive / static browser export (`pip install "flowtangent[plotly]"`)
+plotly = [
+    "kaleido",
+    "plotly",
+]
+uct = ["uncertainty_toolbox"]
+
+# Hardware accelerator extras
 cuda13 = ["jax[cuda13]"]
 cuda12 = ["jax[cuda12]"]
 cuda11 = ["jax[cuda11]"]
 tpu = ["jax[tpu]"]
 rocm7 = ["jax[rocm7-local]"]
 oneapi = ["jax[oneapi]"]
-uct = ["uncertainty_toolbox"]
+
+# Convenience meta-extra (`pip install "flowtangent[all]"`)
+all = ["flowtangent[data,plotly,uct]"]
 
 [dependency-groups]
 dev = [
+    "flowtangent[data,plotly,uct]",  # Ensures local dev & CI tests can still exercise ft.utils.data
     "chex",
-    "openmdao",
-    "pycycle",
-    "pytest",
-    "pytest-regressions",
+    "interrogate",
     "nvidia-ml-py",
     "om-pycycle",
+    "openmdao",
+    "pycycle",
+    "pydoclint",
+    "pytest",
+    "pytest-regressions",
     "ruff",
 ]
 docs = [
-    "mkdocs<2.0",  # MkDocs 2.0 is going closed source and breaking plugins
     "griffe",
-    "mkdocs-material",
+    "mkdocs<2.0",
     "mkdocs-jupyter",
+    "mkdocs-material",
     "mkdocstrings[python]",
 ]
 
@@ -80,23 +95,32 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = [
-    "E",   # pycodestyle errors (spacing, indentation)
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes (bugs, unused imports, undefined variables)
-    "I",   # isort (automatically sorts your imports alphabetically)
-    "N",   # pep8-naming (checks variable and class names)
-    "NPY", # Numpy checks (function deprecation, legacy aliases)
-    "PD",  # Pandas checks
+    "D",        # pydocstyle docstrings
+    "TD",       # pydocstyle TODOs
+    "E",        # pycodestyle errors (spacing, indentation)
+    "W",        # pycodestyle warnings
+    "F",        # pyflakes (bugs, unused imports, undefined variables)
+    "I",        # isort (automatically sorts your imports alphabetically)
+    "N",        # pep8-naming (checks variable and class names)
+    "NPY",      # Numpy checks (function deprecation, legacy aliases)
+    "PD",       # Pandas checks
+    "TID251",   # Enforce flake8-tidy-imports banned-api (blocks accidental `import numpy` in JAX code)
 ]
 
 ignore = [
-    "E731",
-    "E741",
-    "F722",
-    "N802",
-    "N803", 
-    "N806",
-    "N999"
+    "D100",   # Skip top-of-file module docstrings
+    "D104",   # Skip __init__.py package docstrings
+    "D105",   # Skip magic method docstrings (__repr__, __hash__, etc.)
+    "D212",   # Optional: ignore D212 (and leave D213 off) if you want BOTH `"""Text` and `"""\nText` allowed!
+    "E731",   # Allow lambda assignments (idiomatic in JAX functional code)
+    "E741",   # Allow short math variable names (l, I, O)
+    "F722",   # Required for jaxtyping shape annotations like Float[Array, "N D"]
+    "N802",   # Allow uppercase physics function names (e.g. CL, CD)
+    "N803",   # Allow uppercase matrix argument names (X, Y, K_zz, J)
+    "N806",   # Allow uppercase local matrix variables
+    "N999",
+    "TD002",  # Don't require author name in TODO(author)
+    "TD003",  # Don't require GitHub issue URL in every TODO
 ]
 
 [tool.ruff.format]
@@ -128,8 +152,46 @@ section-order = [
 "src/flowtangent/components/airfoils/_data.pyi" = ["N816"] # Ignore case for airfoil names
 "src/flowtangent/utils/data.py" = ["PD011", "PD003"] # Ignore Pandas inspection on XArray
 
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
 [tool.pytest.ini_options]
-testpaths = ["tests"]       # Only look for tests in the tests/ directory
-python_files = "test_*.py"  # Only run files that start with test_
-addopts = "-p no:doctest"   # Explicitly disable doctest auto-discovery
+testpaths = ["tests"]
+python_files = "test_*.py"
+addopts = "-p no:doctest --strict-markers"
+markers = [
+    "slow: marks heavier integration or MCMC convergence tests (>2s)",
+]
 filterwarnings = ["ignore::SyntaxWarning:uncertainty_toolbox.*"]
+
+[tool.pydoclint]
+style = "google"
+exclude = '\.git|\.venv|tests/|exp/|scripts/|__init__\.py'
+
+# Verify argument names & completeness without rejecting `(jax.Array)` vs `Float[Array, "N D"]`
+arg-type-hints-in-signature = true
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
+
+# Match FlowTangent's Equinox `Attributes:` convention for MkDocs / Griffe
+check-class-attributes = true
+should-document-private-class-attributes = false
+allow-init-docstring = true
+skip-checking-short-docstrings = false
+skip-checking-raises = true  # Don't fail when helper calls raise internal ValueErrors
+
+[tool.interrogate]
+ignore-init-method = true
+ignore-init-module = true
+ignore-magic = true
+ignore-semiprivate = true
+ignore-private = true
+ignore-property-decorators = false
+ignore-module = true          # Matches Ruff's ignored D100 (top-of-file module docstrings)
+ignore-nested-functions = true
+ignore-nested-classes = true
+fail-under = 80               # Adjust upward (e.g. 90) once xfoil-4d triage is complete
+exclude = ["tests", "exp", "scripts", "docs", ".venv"]
+verbose = 1                   # 1 = summary table per file; 2 = exact missing symbol names
+color = true

@@ -38,7 +38,7 @@ code_generation:
 
           ```python
           class ModuleName(Module):
-              """
+              r"""
               Brief single-line description of the module.
 
               Extended paragraph explaining physical significance, numerical properties, 

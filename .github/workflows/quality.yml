@@ -1,0 +1,55 @@
+name: Code Quality & Documentation
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-docstrings:
+    name: Formatting, Linting & Docstring Spec
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # Required to compute changed files against base branch on PRs
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@8d55fbecc275b1c35dbe060458839f8d30439ccf  # v3
+        with:
+          enable-cache: true
+
+      - name: Sync dev & docs groups
+        run: uv sync --python 3.12 --group dev --group docs
+
+      - name: Enforce Formatting (Ruff)
+        run: uv run ruff format --check .
+
+      - name: Lint & Google Docstring Syntax (Ruff)
+        run: uv run ruff check --output-format=github .
+
+      - name: Audit Docstring Coverage, Signatures & FT Spec (Changed Files on PR)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            TARGETS=$(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD -- 'src/flowtangent/**/*.py')
+          else
+            TARGETS="src/flowtangent"
+          fi
+          if [ -n "$TARGETS" ]; then
+            uv run interrogate $TARGETS
+            uv run pydoclint $TARGETS
+            uv run python scripts/check_ft_docstrings.py --github $TARGETS
+          fi
+
+      - name: Verify MkDocs / Griffe Documentation Builds Cleanly
+        run: uv run mkdocs build --strict

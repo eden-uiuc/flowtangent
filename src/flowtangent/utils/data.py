@@ -15,6 +15,20 @@ provides mechanisms for dynamic dataset expansion—like virtual columns and row
 appends—to support active learning loops without mutating the original source files on disk.
 """
 
+import importlib.util
+
+_DATA_REQUIRED_PACKAGES = ("torch", "zarr", "xarray", "polars", "dask", "pyarrow", "h5py", "netcdf4", "numcodecs")
+_MISSING_DATA_DEPS = [pkg for pkg in _DATA_REQUIRED_PACKAGES if importlib.util.find_spec(pkg) is None]
+
+if _MISSING_DATA_DEPS:
+    raise ImportError(
+        f"`flowtangent.utils.data` requires optional dataset dependencies (missing: {', '.join(_MISSING_DATA_DEPS)}).\n"
+        "Install them with:\n"
+        '    pip install "flowtangent[data]"\n'
+        "or with uv:\n"
+        '    uv add "flowtangent[data]"'
+    )
+
 import copy
 import math
 import warnings
