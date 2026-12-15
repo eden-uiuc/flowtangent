@@ -70,6 +70,11 @@ code_generation:
 
               Raises:
                   ValueError: If `param_a` shape does not match expected manifold dimension.
+
+              References:
+                Required whenever '### Mathematical Formulation' is present or the class implements a surrogate, kernel,
+                manifold, or numerical solver. Format as a numbered list with `Author (Year). Title. *Venue*. URL/DOI`
+                or upstream repository link. Omit entirely for pure data containers/utilities (never write `References: None`).
               """
           ```
   unit_tests:

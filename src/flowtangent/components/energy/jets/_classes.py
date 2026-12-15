@@ -1180,7 +1180,13 @@ class JetGeometry(Module):
 
 class JetKinematics(Module):
     """
-    Exit Mach numbers for turbojet components
+    Exit Mach numbers for turbojet components.
+
+    Attributes:
+        inlet: Inlet exit mach number.
+        compressor: Compressor exit mach number.
+        burner: Burner exit mach number.
+        turbine: Turbine exit mach number.
     """
 
     inlet: ScalarFloat = 0.6
@@ -1725,7 +1731,7 @@ def _ABTurbofanSetup():
 
 class FanKinematics(Module):
     """
-    Exit Mach Numbers for turbofan components
+    Exit Mach Numbers for turbofan components.
     """
 
     inlet: ScalarFloat = 0.75

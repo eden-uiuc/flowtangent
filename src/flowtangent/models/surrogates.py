@@ -1,12 +1,13 @@
 import abc
 import math
 from itertools import combinations, product
-from typing import Any, List, Literal, Optional, Sequence, TypeAlias, Union
+from typing import Any, List, Literal, Optional, TypeAlias, Union
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
+from beartype.typing import Sequence
 from optax import Schedule
 from tqdm.auto import tqdm
 
@@ -271,7 +272,7 @@ class Surrogate(Module):
         pass
 
     def freeze(self) -> "Surrogate":
-        "Returns a 'frozen' version of the surrogate with cached attributes for fast inference"
+        """Returns a 'frozen' version of the surrogate with cached attributes for fast inference."""
         return self
 
     def __add__(self, other: "Surrogate") -> "Surrogate":
@@ -804,6 +805,8 @@ class InverseDistanceWeighting(Surrogate):
     power: float
 
     def __init__(self, input_dim: int, output_dim: int, power: float = 2.0):
+        self.input_dim = input_dim
+        self.output_dim = output_dim
         self.X_fit = jnp.zeros((1, input_dim))
         self.Y_fit = jnp.zeros((1, output_dim))
         self.power = power
@@ -872,6 +875,8 @@ class RadialBasisFunction(Surrogate):
     lengthscale: float
 
     def __init__(self, input_dim: int, output_dim: int, lengthscale: float = 1.0):
+        self.input_dim = input_dim
+        self.output_dim = output_dim
         self.centers = jnp.zeros((1, input_dim))
         self.weights = jnp.zeros((1, output_dim))
         self.lengthscale = lengthscale
@@ -1061,13 +1066,13 @@ class SVGPR(Surrogate):
         self.scale_std = tuple(scale_std) if scale_std is not None else tuple([1.0] * output_dim)
 
     def _get_L_var(self):
-        """Constructs the lower-triangular L_var matrix"""
+        """Constructs the lower-triangular L_var matrix."""
         off_diag = jnp.tril(self._variational_cov, k=-1)
         diag = jnp.diag(jnp.exp(jnp.diag(self._variational_cov)))
         return off_diag + diag
 
     def _predict_normalized(self, x):
-        """Mixed-Precision (preserves f64 K_zz for Cholesky calculation) Normalized Prediction"""
+        """Mixed-Precision (preserves f64 K_zz for Cholesky calculation) Normalized Prediction."""
         Z = self._inducing_points
         M = Z.shape[0]
 
@@ -1196,7 +1201,6 @@ class SVGPR(Surrogate):
         Single-pass streaming Titsias closed-form variational solve for fixed Z and kernel.
         Returns a new SVGPR instance as a fast accuracy benchmark (do NOT use to warm-start SGD).
         """
-
         M = self._inducing_points.shape[0]
         Q = self._variational_mean.shape[1]
 
@@ -1456,7 +1460,6 @@ class MAPSGPR(Surrogate):
             ValueError: If incompatible loss shapes have different numbers of dimensions.
             jaxtyping.TypeCheckError: If arguments violate the method annotations.
         """
-
         N = len(data)
 
         def loss_fn(model, batch):
@@ -1499,6 +1502,8 @@ class MLPSurrogate(Surrogate):
     network: eqx.nn.MLP
 
     def __init__(self, key, input_dim: int, output_dim: int, width: int = 256, depth: int = 4):
+        self.input_dim = input_dim
+        self.output_dim = output_dim
         self.network = eqx.nn.MLP(input_dim, output_dim, width, depth, activation=jax.nn.silu, key=key)
 
     def _internal_predict(self, x):
@@ -1573,16 +1578,17 @@ class MLPSurrogate(Surrogate):
 
 
 class TransformerSurrogate(Surrogate):
-    latent_dim: int
+    input_dim: int
     latent_embed: eqx.nn.Linear
     context_embed: eqx.nn.Linear
     blocks: List[TransformerBlock]
     head: eqx.nn.Linear
 
-    def __init__(self, key, latent_dim: int, context_dim: int, output_dim: int, hidden_size: int = 128):
+    def __init__(self, key, input_dim: int, context_dim: int, output_dim: int, hidden_size: int = 128):
         k1, k2, k3, k4 = jax.random.split(key, 4)
-        self.latent_dim = latent_dim
-        self.latent_embed = eqx.nn.Linear(latent_dim, hidden_size, key=k1)
+        self.input_dim = input_dim
+        self.output_dim = output_dim
+        self.latent_embed = eqx.nn.Linear(input_dim, hidden_size, key=k1)
         self.context_embed = eqx.nn.Linear(context_dim, hidden_size, key=k2)
 
         block_keys = jax.random.split(k3, 4)
@@ -1590,7 +1596,7 @@ class TransformerSurrogate(Surrogate):
         self.head = eqx.nn.Linear(hidden_size, output_dim, key=k4)
 
     def _internal_predict(self, x):
-        z, c = jnp.split(x, [self.latent_dim], axis=-1)
+        z, c = jnp.split(x, [self.input_dim], axis=-1)
         z_tok = self.latent_embed(z)
         c_tok = self.context_embed(c)
         seq = jnp.stack([z_tok, c_tok], axis=0)
@@ -1676,7 +1682,9 @@ class TransformerSurrogate(Surrogate):
 class DeepEnsembleSurrogate(Surrogate):
     models: eqx.nn.MLP
 
-    def __init__(self, key, num_models: int, input_dim: int, output_dim: int):
+    def __init__(self, key, input_dim: int, output_dim: int, num_models: int = 3):
+        self.input_dim = input_dim
+        self.output_dim = output_dim
         keys = jax.random.split(key, num_models)
         self.models = eqx.filter_vmap(lambda k: eqx.nn.MLP(input_dim, output_dim, 128, 3, key=k))(keys)
 
@@ -1761,7 +1769,9 @@ class MixtureOfExperts(Surrogate):
     gating_network: eqx.nn.Linear
     experts: eqx.nn.MLP
 
-    def __init__(self, key, num_experts: int, input_dim: int, output_dim: int):
+    def __init__(self, key, input_dim: int, output_dim: int, num_experts: int = 3):
+        self.input_dim = input_dim
+        self.output_dim = output_dim
         k1, k2 = jax.random.split(key)
         self.gating_network = eqx.nn.Linear(input_dim, num_experts, key=k1)
         keys = jax.random.split(k2, num_experts)
@@ -1846,12 +1856,12 @@ class SpectralConv1d(Module):
     weights_imag: jax.Array
     modes: int
 
-    def __init__(self, key, in_channels, out_channels, modes):
+    def __init__(self, key, input_dim, output_dim, modes, **kwargs):
         k1, k2 = jax.random.split(key)
         self.modes = modes
-        scale = 1.0 / (in_channels * out_channels)
-        self.weights_real = jax.random.normal(k1, (in_channels, out_channels, modes)) * scale
-        self.weights_imag = jax.random.normal(k2, (in_channels, out_channels, modes)) * scale
+        scale = 1.0 / (input_dim * output_dim)
+        self.weights_real = jax.random.normal(k1, (input_dim, output_dim, modes)) * scale
+        self.weights_imag = jax.random.normal(k2, (input_dim, output_dim, modes)) * scale
 
     def __call__(self, x):
         x_ft = jnp.fft.rfft(x)
@@ -1878,6 +1888,10 @@ class FourierNeuralOperator(Surrogate):
         width: int = 64,
         grid: int = 64,
     ):
+
+        self.input_dim = input_dim
+        self.output_dim = output_dim
+
         # Enforce the Nyquist limit: modes cannot exceed half the grid size plus one
         if modes > grid // 2 + 1:
             raise ValueError(f"modes ({modes}) must be <= grid // 2 + 1 ({grid // 2 + 1})")

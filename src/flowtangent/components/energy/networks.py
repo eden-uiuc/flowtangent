@@ -181,8 +181,8 @@ class PACTNetwork[DesignType: NetworkParameters](PACTNode):
 
     def _update_node_topology(self) -> PACTNetwork:
         """The single entry point to finalize the network for execution.
-        Use after running initialize_energy so parts are properly ID'd."""
-
+        Use after running initialize_energy so parts are properly ID'd.
+        """
         balanced_network = self._rebalance_flow_splitters()
         updated_network = balanced_network._get_all_nodes()
         dependency_graph = {ID: set([i.network_id for i in node.inputs]) for ID, node in updated_network.nodes.items()}

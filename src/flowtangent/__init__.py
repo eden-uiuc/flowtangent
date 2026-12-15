@@ -1,6 +1,6 @@
 # flowtangent/__init__.py
 
-"""FlowTangent Package Setup"""
+"""FlowTangent Package Setup."""
 
 # ----------------------------------------------------------------------------------------------------------------------
 #  IMPORT

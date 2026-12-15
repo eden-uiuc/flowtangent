@@ -1,12 +1,12 @@
 """
-Units.py
+Units.py.
 
 A pure-float SI unit conversion module.
 Usage:
     Multiply by a unit to convert FROM that unit to base SI.
     Divide by a unit to convert TO that unit from base SI.
 
-    Example:
+Example:
     span_meters = 50 * ft
     span_feet = span_meters / ft
 """

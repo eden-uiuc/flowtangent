@@ -2,7 +2,6 @@
 """Audits registered FlowTangent Modules against FT's custom docstring specification."""
 
 import dataclasses
-import importlib
 import inspect
 import re
 import sys
@@ -36,6 +35,19 @@ def _extract_documented_attributes(doc: str) -> set[str]:
     # Matches indented `field_name:` or `field_name (type):` lines
     return set(re.findall(r"^[ \t]{2,8}([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\([^)]*\))?:", block, re.MULTILINE))
 
+# Subtrees of ft.Module that implement mathematical models/algorithms requiring provenance
+ALGORITHMIC_BASES = {"Surrogate", "Kernel", "Manifold"}
+
+_REF_BLOCK_RE = re.compile(r"(?:^|\n)References:\s*\n((?:[ \t]+.+\n?)+)")
+_CITATION_SIGNAL_RE = re.compile(r"(https?://|doi\.org|arxiv\.org|\((?:19|20)\d{2}[a-z]?\))", re.IGNORECASE)
+
+
+def _requires_references(cls: type, doc: str) -> bool:
+    """True if class documents governing equations or inherits from an algorithmic base class."""
+    if "### Mathematical Formulation" in doc:
+        return True
+    mro_names = {c.__name__ for c in cls.__mro__}
+    return bool(mro_names & ALGORITHMIC_BASES)
 
 def audit_registry_docstrings(
     filter_files: set[Path] | None = None,
@@ -44,7 +56,7 @@ def audit_registry_docstrings(
     _populate_full_registry(ft)
     errors: list[str] = []
 
-    for cls_name, cls in sorted(ft.FLOWTANGENT_REGISTRY.items()):
+    for cls_name, cls in sorted(ft.utils.base.FLOWTANGENT_REGISTRY.items()):
         src_file = inspect.getsourcefile(cls)
         if src_file is None:
             continue
@@ -98,6 +110,23 @@ def audit_registry_docstrings(
                 f"{rel_path}:{lineno}: FT005 `{cls_name}` has corrupted LaTeX escapes (\\t/\\f/\\b); use raw `r\"\"\"`!"
             )
 
+        # 4. Require `References:` on mathematical / algorithmic concrete modules (no `None` boilerplate!)
+        ref_match = _REF_BLOCK_RE.search(doc)
+        if not is_abstract and _requires_references(cls, doc) and ref_match is None:
+            errors.append(
+                f"{rel_path}:{lineno}: FT006 Algorithmic/math Module `{cls_name}` "
+                f"requires a `References:` section citing paper DOI/arXiv or upstream code."
+            )
+
+        # 5. Validate `References:` formatting whenever present (catch empty/TODO stubs or missing year/URL)
+        if ref_match is not None:
+            ref_body = ref_match.group(1).strip()
+            if ref_body.lower() in {"none", "n/a", "todo", "tbd"} or not _CITATION_SIGNAL_RE.search(ref_body):
+                errors.append(
+                    f"{rel_path}:{lineno}: FT007 `{cls_name}` `References:` section must include "
+                    f"a valid citation year `(YYYY)` or URL/DOI (avoid stubbing with 'None'/'TODO')."
+                )
+
     return errors
 
 
@@ -119,6 +148,6 @@ if __name__ == "__main__":
 
     print(
         f"\nFT Registry Docstring Audit: {len(violations)} issue(s) "
-        f"across {len(ft.FLOWTANGENT_REGISTRY)} registered Modules."
+        f"across {len(ft.utils.base.FLOWTANGENT_REGISTRY)} registered Modules."
     )
     sys.exit(1 if violations else 0)

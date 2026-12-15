@@ -29,7 +29,7 @@ class Freestream(StateData):
     This class encapsulates various atmospheric and flight parameters that define
     the freestream conditions for aerodynamic analysis or simulation.
 
-    Attributes
+    Attributes:
     ----------
     name : str, optional
         Name of the freestream condition. Default is 'Freestream'.
@@ -72,7 +72,7 @@ class Freestream(StateData):
     delta_ISA : jax.Array, optional
         Deviation from International Standard Atmosphere. Default is empty(0).
 
-    Notes
+    Notes:
     -----
     All attributes are initialized as zero arrays of shape (1, 1) by default.
     """

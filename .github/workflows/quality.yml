@@ -47,7 +47,7 @@ jobs:
           fi
           if [ -n "$TARGETS" ]; then
             uv run interrogate $TARGETS
-            uv run pydoclint $TARGETS
+            uv run pydoclint --auto-regenerate-baseline=False $TARGETS
             uv run python scripts/check_ft_docstrings.py --github $TARGETS
           fi
 

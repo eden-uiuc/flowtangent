@@ -62,7 +62,6 @@ def initialize_VORJAX_data(state: State, system: Aircraft, settings: Settings):
     Parses the vehicle geometry to find the primary reference parameters
     and packs them into JAX arrays for the VLM solver.
     """
-
     if "VORJAX" not in settings.analysis.aerodynamics.__class__.__name__:
         raise ValueError(
             "settings.analysis.aerodynamics are not VORJAX Settings."
@@ -244,7 +243,7 @@ class LatticeData(Module):
 
     @property
     def bound_vortex_A(self):
-        """Returns the vortex endpoint with the strictly smaller Y-coordinate for VIC calculation"""
+        """Returns the vortex endpoint with the strictly smaller Y-coordinate for VIC calculation."""
         left = self.bound_vortex_left
         right = self.bound_vortex_right
 
@@ -253,7 +252,7 @@ class LatticeData(Module):
 
     @property
     def bound_vortex_B(self):
-        """Returns the bound vortex endpoint with the strictly larger Y-coordinate for VIC calculation"""
+        """Returns the bound vortex endpoint with the strictly larger Y-coordinate for VIC calculation."""
         left = self.bound_vortex_left
         right = self.bound_vortex_right
 
@@ -322,7 +321,6 @@ class LatticeData(Module):
 
 def mirror_lattice(lat: LatticeData) -> LatticeData:
     """Creates the symmetric left-side counterpart of a right-side wing."""
-
     # 1. Flip the Y coordinates (Index 1)
     flipped_verts = lat.panel_vertices.at[:, :, 1].multiply(-1.0)
 
@@ -429,7 +427,6 @@ class VORJAXData(Module):
 
 def convert_to_segmented_wing(wing):
     """Returns a tuple of (root_segment, tip_segment) for unsegmented wings."""
-
     # If it already has segments, just return them as-is
     if hasattr(wing, "segments") and len(wing.segments) > 0:
         return wing.segments
@@ -1100,7 +1097,6 @@ def update_mesh(state: State, system: System, settings: Settings) -> tuple[State
 )
 def check_freestream(state: State, system: Aircraft, settings: Settings):
     """Unpacks PyTrees, calls pure math, repacks PyTrees."""
-
     velocity = state.frames.inertial.velocity_vector
 
     safe_velocity = jnp.where(velocity == 0.0, 1e-6, velocity)
@@ -1139,9 +1135,8 @@ def check_freestream(state: State, system: Aircraft, settings: Settings):
 def compute_boundary_conditions(state: State, system: Aircraft, settings: Settings):
     """
     Computes the Neumann boundary condition (RHS) for the VLM.
-    RHS = (V_freestream + V_rotation + V_wake) @ n
+    RHS = (V_freestream + V_rotation + V_wake) @ n.
     """
-
     vlm_settings: VORJAXSettings = settings.analysis.aerodynamics  # type: ignore
     lat: LatticeData = system.analysis_data.lattice  # type: ignore
 
@@ -1407,9 +1402,8 @@ def supersonic_induction(
 def compute_C_ij(lat, Mach):
     """
     Computes the Aerodynamic Influence Coefficient matrix C_ij.
-    Output Shape: (n_time, N, N, 3)
+    Output Shape: (n_time, N, N, 3).
     """
-
     # Unpack Vortex Distribution Data ----------------------------------------------------------------------------------
     vortex_A = lat.bound_vortex_A.astype(jnp.float32)
     vortex_B = lat.bound_vortex_B.astype(jnp.float32)
@@ -1612,7 +1606,6 @@ def compute_induced_velocity(state: State, system: Aircraft, settings: Settings)
 )
 def compute_vortex_strength(state: State, system: Aircraft, settings: Settings):
     """Solves the linear system A * GAMMA = RHS for the vortex strengths."""
-
     analysis: VORJAXData = system.analysis_data  # type: ignore
     lat = analysis.lattice
 
@@ -1700,7 +1693,7 @@ def apply_aerodynamic_forces(state: State, system: Aircraft, settings: Settings)
 def compute_pressure_coefficients(lat, v_total, Gamma, v_inf):
     """
     Computes the differential pressure coefficient (Delta C_P) for all panels.
-    Input shapes: v_total (n_time, N, 3), GAMMA (n_time, N)
+    Input shapes: v_total (n_time, N, 3), GAMMA (n_time, N).
     """
     # Local Velocity Components (normalized by V_inf) ------------------------------------------------------------------
     Vx_local = v_total[:, :, 0] / v_inf
@@ -1775,7 +1768,6 @@ def compute_pressure_coefficients(lat, v_total, Gamma, v_inf):
 )
 def compute_panel_pressures(state: State, system: Aircraft, settings: Settings):
     """Calculates the differential pressure coefficient (Delta C_P) for all VLM panels."""
-
     analysis: VORJAXData = system.analysis_data  # type: ignore
     lat = analysis.lattice
 
@@ -1841,7 +1833,6 @@ def _compute_aerodynamic_coefficients(lat, dCp, Gamma, state, system, settings):
     """
     Computes CL, CD, C_m, CY_body, Cl, Cn and induced drag using the unstructured lat mesh.
     """
-
     vlm_settings = settings.analysis.aerodynamics
 
     alpha = state.aerodynamics.angles.alpha
@@ -2109,7 +2100,6 @@ def _compute_aerodynamic_coefficients(lat, dCp, Gamma, state, system, settings):
 )
 def compute_coefficients(state: State, system: Aircraft, settings: Settings):
     """Final VLM step to extract global coefficients and append to State."""
-
     analysis: VORJAXData = system.analysis_data  # type: ignore
 
     CL, CDi_far, CDi_near, CX, CY, CZ, C_l, C_m, C_n = _compute_aerodynamic_coefficients(
@@ -2207,7 +2197,7 @@ class FormFactors(Module):
 
 
 class SurrogateSettings(Module):
-    surrogate: Optional[Any]
+    surrogate: Optional[Any] = None
 
     blend_transonic: bool = True
 
@@ -2260,7 +2250,6 @@ class PanelSettings(Module):
 
     def __post_init__(self):
         """Validates discretization inputs and resolves global vs separate routing."""
-
         if self.chordwise_cosine:
             warnings.warn("Chordwise cosine spacing is currently unsupported. Defaulting to linear spacing.")
             object.__setattr__(self, "chordwise_cosine", False)

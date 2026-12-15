@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from typing import (
     TYPE_CHECKING,
-    Generator,
     Literal,
     Optional,
     Sequence,
@@ -19,7 +18,7 @@ from typing import (
     overload,
 )
 
-from beartype.typing import Callable
+from beartype.typing import Callable, Generator
 
 if TYPE_CHECKING:
     from .. import Settings, State, System
@@ -825,7 +824,6 @@ class Process(ProcessStep):
             save_path: Path to write the output file.
             style: The visual style preset to use from MERMAID_STYLES.
         """
-
         # 1. Setup the exclusion filters
         if exclude is None:
             exclude = ["energy"]

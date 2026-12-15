@@ -79,7 +79,7 @@ def _eval_Cp(T):
 def _eval_h(T):
     """
     Evaluates absolute enthalpy for all species simultaneously.
-    NASA_LOW/HIGH shape: (N_species, 7)
+    NASA_LOW/HIGH shape: (N_species, 7).
     """
     # Build the T-multiplier vector for enthalpy [T, T^2/2, T^3/3, T^4/4, T^5/5, 1, 0]
     T_arr = jnp.asarray(T)
@@ -232,7 +232,6 @@ class Gas(Module):
 @lru_cache(maxsize=None)
 def _get_gas(name: str):
     """Fetches the gas from the cached database and builds the Equinox module."""
-
     if name not in SPECIES_INDEX:
         raise AttributeError(f"Species '{name}' not found in the thermo database.")
 

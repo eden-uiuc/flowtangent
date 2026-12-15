@@ -30,7 +30,7 @@ from ..utils import LoggingSettings, Module, field, static_field
 
 class Settings(Module):
     """
-    Top level settings class. Wraps domain-specific settings
+    Top level settings class. Wraps domain-specific settings.
     """
 
     name: Optional[str] = static_field("Settings")

@@ -28,7 +28,7 @@ class StaticCoeffs(StateData):
     This class encapsulates various aerodynamic coefficients and forces
     relevant to the static stability analysis of an aircraft.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the coefficient set.
@@ -51,7 +51,7 @@ class StaticCoeffs(StateData):
     e : jax.Array
         The Oswald efficiency factor. Shape: (1, 1)
 
-    Notes
+    Notes:
     -----
     All coefficient arrays are initialized as 1x1 numpy arrays with zero values.
     These can be updated with actual coefficient values during analysis.
@@ -81,7 +81,7 @@ class StaticForces(StateData):
     This class encapsulates the static forces that are relevant to aircraft
     stability analysis, including lift, drag, and forces in the X, Y, and Z directions.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the static forces set. Default is 'Static Stability Forces'.
@@ -96,7 +96,7 @@ class StaticForces(StateData):
     Z : jax.Array
         The force in the Z-direction. Shape: (1, 1)
 
-    Notes
+    Notes:
     -----
     All force arrays are initialized as 1x1 numpy arrays with zero values.
     These can be updated with actual force values during analysis.
@@ -120,7 +120,7 @@ class StaticMoments(StateData):
     This class encapsulates the static moments that are relevant to aircraft
     stability analysis, including rolling, pitching, and yawing moments.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the static moments set. Default is 'Static Stability Moments'.
@@ -131,7 +131,7 @@ class StaticMoments(StateData):
     N : jax.Array
         The yawing moment. Shape: (1, 1)
 
-    Notes
+    Notes:
     -----
     All moment arrays are initialized as 1x1 numpy arrays with zero values.
     These can be updated with actual moment values during analysis.

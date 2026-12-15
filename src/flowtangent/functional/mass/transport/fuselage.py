@@ -39,63 +39,27 @@ def func_fuselage(
     vehicle_propulsion_mass: jax.Array,
 ):
     """
-    Library version of fuselage.
+    Functional version of fuselage.
 
-    Parameters
-    ----------
-    fuselage_wetted_area : jax.Array
-        Fuselage wetted area in square meters
+    Args:
+        fuselage_wetted_area: Fuselage wetted area in square meters.
+        fuselage_width: Fuselage width in meters.
+        fuselage_maximum_height: Fuselage maximum height in meters.
+        fuselage_total_length: Fuselage total length in meters.
+        fuselage_differential_pressure: Fuselage differential pressure in Pascals.
+        vehicle_limit_load: Zero fuel weight limit load factor.
+        vehicle_max_zero_fuel_mass: Maximum vehicle zero fuel mass in kilograms.
+        vehicle_main_wing_mass: Vehicle main wing mass in kilograms.
+        vehicle_main_wing_root_chord: Vehicle main wing root chord in meters.
+        vehicle_propulsion_mass : Vehicle propulsion system mass in kilograms.
 
-    fuselage_width : jax.Array
-        Fuselage width in meters
+    Returns:
+        fuselage_mass : Fuselage mass in kilograms
 
-    fuselage_maximum_height : jax.Array
-        Fuselage maximum height in meters
-
-    fuselage_total_length : jax.Array
-        Fuselage total length in meters
-
-    fuselage_differential_pressure : jax.Array
-        Fuselage differential pressure in Pascals
-
-    vehicle_limit_load : jax.Array
-        Zero fuel weight limit load factor
-
-    vehicle_max_zero_fuel_mass : jax.Array
-        Maximum vehicle zero fuel mass in kilograms
-
-    vehicle_main_wing_mass : jax.Array
-        Vehicle main wing mass in kilograms
-
-    vehicle_main_wing_root_chord : jax.Array
-        Vehicle main wing root chord in meters
-
-    vehicle_propulsion_mass : jax.Array
-        Vehicle propulsion system mass in kilograms
-
-    Returns
-    -------
-    fuselage_mass : jax.Array
-        Fuselage mass in kilograms
-
-    See Also
-    --------
-    N/A
-
-    Notes
-    -----
-    Correlation of fuselage mass with differential pressure or limit load as appropriate.
-
-    References
-    ----------
-
-    Examples
-    --------
-    func_fuselage(*args):
-        82000.0
+    Notes:
+        Correlation of fuselage mass with differential pressure or limit load as appropriate.
 
     """
-
     # Unit Conversion
 
     dp = fuselage_differential_pressure / (units.lbf / units.ft**2)
@@ -127,14 +91,13 @@ def func_fuselage(
 
 def fuselage(state: State, system: System, settings: Settings):
     """
-    Framework version of fuselage
+    Framework version of fuselage.
 
-    See Also
+    See Also:
     --------
     func_fuselage:
         Functional implementation which this method calls.
     """
-
     fuses = [f for f in system.subcomponents if isinstance(f, Fuselage)]
 
     fuselage_wetted_area = jnp.atleast_1d([f.areas.wetted for f in fuses])

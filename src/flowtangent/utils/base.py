@@ -147,8 +147,7 @@ def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: 
     return field(lambda: jnp.empty(resolved_shape, dtype=dtype), **kwargs)
 
 
-FLOWTANGENT_REGISTRY = {}
-
+FLOWTANGENT_REGISTRY = {k: getattr(eqx.nn, k) for k in eqx.nn.__dir__() if (not k.startswith("_") and isinstance(getattr(eqx.nn, k), type) and issubclass(getattr(eqx.nn, k), eqx.Module))}
 
 def _resolve_class_annotations(namespace: dict[str, Any]) -> dict[str, Any]:
     """Read class annotations, supporting Python 3.14+ deferred annotations."""
@@ -241,7 +240,6 @@ class Module(_ModuleRoot):
         Raises:
             ValueError: If a class with the same name is already registered from a different module.
         """
-
         if cls.__name__.startswith("_"):
             return super().__init_subclass__(**kwargs)
 

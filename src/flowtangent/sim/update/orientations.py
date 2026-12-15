@@ -26,7 +26,7 @@ from ...utils import update
 def euler_zyx_to_dcm(angles):
     """
     Converts a single [z, y, x] Euler angle array to a 3x3 rotation matrix.
-    Pure JAX equivalent to SciPy's Rotation.from_euler('zyx', angles).as_matrix()
+    Pure JAX equivalent to SciPy's Rotation.from_euler('zyx', angles).as_matrix().
     """
     z, y, x = angles[0], angles[1], angles[2]
 

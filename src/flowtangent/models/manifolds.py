@@ -171,7 +171,7 @@ class CompositeManifold(Manifold):
 
 
 class Passthrough(Manifold):
-    """Passthrough manifold for direct methods"""
+    """Passthrough manifold for direct methods."""
 
     def __init__(self, dim: int):
         self.input_dim = dim
@@ -374,15 +374,15 @@ class LinearPCA(Manifold):
     W_dec: jax.Array
     b_dec: jax.Array
 
-    def __init__(self, physical_dim: int, latent_dim: int, whiten: bool = True):
-        self.input_dim = physical_dim
+    def __init__(self, input_dim: int, latent_dim: int, whiten: bool = True):
+        self.input_dim = input_dim
         self.latent_dim = latent_dim
         self.whiten = whiten
 
-        self.W_enc = jnp.zeros((latent_dim, physical_dim))
+        self.W_enc = jnp.zeros((latent_dim, input_dim))
         self.b_enc = jnp.zeros((latent_dim,))
-        self.W_dec = jnp.zeros((physical_dim, latent_dim))
-        self.b_dec = jnp.zeros((physical_dim,))
+        self.W_dec = jnp.zeros((input_dim, latent_dim))
+        self.b_dec = jnp.zeros((input_dim,))
 
     def encode(self, x: Float[Array, " D"]) -> Float[Array, " L"]:
         return self.W_enc @ x + self.b_enc
@@ -499,15 +499,15 @@ class VariationalAutoencoder(Manifold):
     decoder: eqx.nn.MLP
 
     def __init__(
-        self, key, physical_dim: int, latent_dim: int, width: int = 128, depth: int = 3, activation=jax.nn.gelu
+        self, key, input_dim: int, latent_dim: int, width: int = 128, depth: int = 3, activation=jax.nn.gelu
     ):
         k1, k2 = jax.random.split(key)
 
-        self.input_dim = physical_dim
+        self.input_dim = input_dim
         self.latent_dim = latent_dim
 
-        self.encoder = eqx.nn.MLP(physical_dim, latent_dim * 2, width, depth, activation, key=k1)
-        self.decoder = eqx.nn.MLP(latent_dim, physical_dim, width, depth, activation, key=k2)
+        self.encoder = eqx.nn.MLP(input_dim, latent_dim * 2, width, depth, activation, key=k1)
+        self.decoder = eqx.nn.MLP(latent_dim, input_dim, width, depth, activation, key=k2)
 
     def encode(self, x: Float[Array, " D"], key=None) -> Float[Array, " L"]:
         stats = self.encoder(x)
@@ -555,22 +555,22 @@ class TransformerAutoencoder(Manifold):
     seq_len: int
     feature_dim: int
 
-    def __init__(self, key, seq_len: int, feature_dim: int, latent_dim: int, num_heads: int = 4, hidden_size: int = 64):
+    def __init__(self, key, seq_len: int, input_dim: int, latent_dim: int, num_heads: int = 4, hidden_size: int = 64):
         k1, k2, k3, k4 = jax.random.split(key, 4)
 
-        self.input_dim = seq_len * feature_dim
+        self.input_dim = seq_len * input_dim
         self.latent_dim = latent_dim
 
         self.seq_len = seq_len
-        self.feature_dim = feature_dim
-        self.embedding = eqx.nn.Linear(feature_dim, hidden_size, key=k1)
+        self.feature_dim = input_dim
+        self.embedding = eqx.nn.Linear(input_dim, hidden_size, key=k1)
         self.positional_encoding = jax.random.normal(k2, (seq_len, hidden_size)) * 0.02
 
         block_keys = jax.random.split(k3, 3)
         self.blocks = [TransformerBlock(hidden_size, num_heads, bk) for bk in block_keys]
 
         self.latent_proj = eqx.nn.Linear(seq_len * hidden_size, latent_dim, key=k4)
-        self.decoder_proj = eqx.nn.Linear(latent_dim, seq_len * feature_dim, key=k1)
+        self.decoder_proj = eqx.nn.Linear(latent_dim, seq_len * input_dim, key=k1)
 
     def encode(self, x: Float[Array, " D"]) -> Float[Array, " L"]:
         # Reshape the flat 1D array back into sequence blocks
@@ -607,20 +607,20 @@ class StateSpaceAutoencoder(Manifold):
     seq_len: int
     feature_dim: int
 
-    def __init__(self, key, seq_len: int, feature_dim: int, latent_dim: int, state_dim: int = 64):
+    def __init__(self, key, seq_len: int, input_dim: int, latent_dim: int, state_dim: int = 64):
         k1, k2, k3, k4, k5 = jax.random.split(key, 5)
         self.seq_len = seq_len
-        self.feature_dim = feature_dim
+        self.feature_dim = input_dim
 
-        self.input_dim = seq_len * feature_dim
+        self.input_dim = seq_len * input_dim
         self.latent_dim = latent_dim
 
         # Scale A to make spectral radius < 1 and prevent overflow
         self.A = jax.random.normal(k1, (state_dim, state_dim)) * (0.9 / jnp.sqrt(state_dim))
-        self.B = jax.random.normal(k2, (state_dim, feature_dim))
+        self.B = jax.random.normal(k2, (state_dim, input_dim))
         self.C = jax.random.normal(k3, (latent_dim, state_dim))
-        self.D = jax.random.normal(k4, (latent_dim, feature_dim))
-        self.decoder_proj = eqx.nn.Linear(latent_dim, seq_len * feature_dim, key=k5)
+        self.D = jax.random.normal(k4, (latent_dim, input_dim))
+        self.decoder_proj = eqx.nn.Linear(latent_dim, seq_len * input_dim, key=k5)
 
     def encode(self, x: Float[Array, " D"]) -> Float[Array, " L"]:
         x_seq = x.reshape((self.seq_len, self.feature_dim))

@@ -29,7 +29,6 @@ def func_compressible_mixed_flat_plate(Re, M, T, x_t):
     """Calculates coefficient of friction for a flat plate with given turbulent
     transition point, x_t.
     """
-
     x_t = jnp.clip(x_t, 0.0, 1.0)
 
     Re_x = jnp.maximum(Re * x_t, 1.01)
@@ -65,7 +64,6 @@ def func_compressible_mixed_flat_plate(Re, M, T, x_t):
 @jax.jit
 def func_compressible_turbulent_flat_plate(Re, M, T):
     """Calculates coefficient of fricton for a fully turbulent flat plate."""
-
     Re = jnp.maximum(Re, 1.01)
 
     # Incompressible skin friction coefficient
@@ -92,7 +90,6 @@ def func_flat_plate_friction(Re_w, M, T, x_t=0.0):
     Safely routes to turbulent or mixed flat plate physics,
     guaranteeing NaN-free evaluation across all branches.
     """
-
     cf_turb, k_comp_turb, k_reyn_turb = func_compressible_turbulent_flat_plate(Re_w, M, T)
 
     safe_x_t = jnp.maximum(x_t, 0.01)

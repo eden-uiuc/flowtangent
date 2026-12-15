@@ -498,9 +498,8 @@ class FlowNode[DesignType: FlowOpPoint | tuple](PACTNode):
 
     def transmit(self, state: State, system: System, settings: Settings):
         """
-        Duct-like transmission when not overridden by child class
+        Duct-like transmission when not overridden by child class.
         """
-
         updated_state = state
         updated_system = system
 

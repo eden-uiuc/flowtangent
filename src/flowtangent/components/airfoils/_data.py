@@ -287,7 +287,6 @@ def evaluate_naca_overlap(valid_uiuc_dict, n_samples=5000, n_pts=128, k=32):
     Generates a massive dense sampling of the NACA parameter space using jax.vmap,
     then tests if the UIUC principal components can accurately reconstruct it.
     """
-
     import jax
 
     print(f"Generating {n_samples * 2} NACA airfoils on the GPU...")
@@ -1303,7 +1302,6 @@ if __name__ == "__main__":
         )
 
         fig1.update_layout(
-            # title=dict(text="Validation of Latent Space Density (Post-Pruning Cross-Section)", x=0.5, xanchor='center'),
             xaxis_title="Isolation Vector ($u_1$)",
             yaxis_title="Orthogonal Vector ($u_2$)",
             yaxis=dict(scaleanchor="x", scaleratio=1),  # Lock 1:1 ratio so the circle renders perfectly
@@ -1369,7 +1367,6 @@ if __name__ == "__main__":
             )
 
         fig2.update_layout(
-            # title=dict(text="The Pure 16 Generative Eigenfoils (Principal Modes of Variation)", x=0.5, xanchor='center'),
             height=800,
             width=900,
             margin=dict(l=40, r=40, t=80, b=40),

@@ -29,9 +29,8 @@ def update_mass_and_weight(
     settings: Settings,
 ):
     """
-    Updates the current mass of the system
+    Updates the current mass of the system.
     """
-
     mdot = state.mass.rate_of_change
     I = state.time.dimensional.integrate
     g = state.freestream.gravity

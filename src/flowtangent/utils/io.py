@@ -1,5 +1,8 @@
+import dataclasses
+import functools
 import gzip
 import importlib
+import inspect
 import itertools
 import json
 import logging
@@ -12,6 +15,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Optional
 
+import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -126,13 +130,14 @@ def jax_path_string(jax_path: tuple) -> str:
 
 
 def _ft_root() -> Path:
-    """Returns the absolute path to the src/flowtangent directory. Meant for developer internal use only"""
+    """Returns the absolute path to the src/flowtangent directory. Meant for developer internal use only."""
     # .parent steps up from src/flowtangent/utils to src/flowtangent
     return Path(os.path.dirname(os.path.abspath(__file__))).resolve().parent
 
 
 _DEFAULT_INSTANCE_CACHE: dict[type, tuple[bool, Any]] = {}
 _SENTINEL = object()
+_USE_CLASS_DEFAULT = object()
 _ORJSON_SAFE_DTYPES = {
     np.dtype("float32"),
     np.dtype("float64"),
@@ -148,13 +153,41 @@ _ORJSON_SAFE_DTYPES = {
 }
 _SAFETENSORS_SAFE_DTYPES = _ORJSON_SAFE_DTYPES | {np.dtype("float16")}
 
+def _populate_missing_defaults(instance: Any, cls: type, set_keys: set[str]) -> None:
+    """Fills unset declared dataclass fields using field defaults or matching `__init__` defaults."""
+    if not dataclasses.is_dataclass(cls):
+        return
+
+    init_defaults: dict[str, Any] = {}
+    try:
+        sig = inspect.signature(cls.__init__)
+        init_defaults = {
+            name: p.default
+            for name, p in sig.parameters.items()
+            if name != "self" and p.default is not inspect.Parameter.empty
+        }
+    except (TypeError, ValueError):
+        pass
+
+    for f in dataclasses.fields(cls):
+        if f.name in set_keys or hasattr(instance, f.name):
+            continue
+        if f.default is not dataclasses.MISSING:
+            object.__setattr__(instance, f.name, f.default)
+        elif f.default_factory is not dataclasses.MISSING:
+            object.__setattr__(instance, f.name, f.default_factory())
+        elif f.name in init_defaults:
+
+            object.__setattr__(instance, f.name, init_defaults[f.name])
 
 def _get_cached_default(cls: type) -> tuple[bool, Any]:
     cached = _DEFAULT_INSTANCE_CACHE.get(cls)
     if cached is not None:
         return cached
     try:
-        res = (True, cls())
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=UserWarning)
+            res = (True, cls())
     except TypeError:
         res = (False, None)
     _DEFAULT_INSTANCE_CACHE[cls] = res
@@ -176,6 +209,22 @@ def _normalize_for_safetensors(host_arr: np.ndarray) -> np.ndarray:
         host_arr = np.ascontiguousarray(host_arr, dtype=host_arr.dtype.newbyteorder("="))
     return host_arr
 
+def _is_importable_callable(fn: Any) -> bool:
+    """True if `fn` is a top-level named function/callable importable by module + qualname."""
+    mod_name = getattr(fn, "__module__", None)
+    qual_name = getattr(fn, "__qualname__", None)
+    if not mod_name or not qual_name or mod_name == "__main__":
+        return False
+    if "<locals>" in qual_name or "<lambda>" in qual_name:
+        return False
+    try:
+        mod = importlib.import_module(mod_name)
+        target = mod
+        for part in qual_name.split("."):
+            target = getattr(target, part)
+        return target is fn
+    except Exception:
+        return False
 
 def serialize_node(
     obj: Any,
@@ -186,6 +235,42 @@ def serialize_node(
     """Recursively serializes FT Modules by saving only deviations from defaults in FT module registry."""
     if isinstance(obj, (int, float, str, bool, type(None))):
         return obj
+
+    if isinstance(obj, np.dtype):
+        return {"__type__": "dtype", "name": obj.name}
+
+    # Handle non-Module callables (activations, partial functions, closures)
+    if callable(obj) and not isinstance(obj, eqx.Module):
+        # 1. functools.partial of an importable function
+        if isinstance(obj, functools.partial) and _is_importable_callable(obj.func):
+            return {
+                "__type__": "partial",
+                "func": serialize_node(obj.func, _use_numpy_passthrough, _tensor_sink, f"{_path}.__func__"),
+                "args": [
+                    serialize_node(a, _use_numpy_passthrough, _tensor_sink, f"{_path}.__arg{i}__")
+                    for i, a in enumerate(obj.args)
+                ],
+                "keywords": {
+                    k: serialize_node(v, _use_numpy_passthrough, _tensor_sink, f"{_path}.{k}")
+                    for k, v in (obj.keywords or {}).items()
+                },
+            }
+
+        # 2. Top-level importable function (e.g., jax.nn.gelu, jnp.tanh) — zero registry needed!
+        if _is_importable_callable(obj):
+            return {
+                "__type__": "callable",
+                "module": obj.__module__,
+                "qualname": obj.__qualname__,
+            }
+
+        # 3. Closure / lambda / runtime callback -> tell deserializer to use class default
+        warnings.warn(
+            f"Skipping unserializable dynamic callable {obj!r}; field will fall back to class default on load.",
+            UserWarning,
+            stacklevel=2,
+        )
+        return {"__type__": "class_default", "repr": repr(obj)}
 
     if isinstance(obj, (jax.Array, np.ndarray)):
         host_arr = np.asarray(obj)
@@ -261,8 +346,13 @@ def serialize_node(
             },
         }
 
-    name = getattr(obj, "name", str(obj))
-    warnings.warn(f"Attempted to save '{name}' with unregistered class {type(obj).__name__}.", UserWarning)
+    name = getattr(obj, "name", repr(obj))
+    warnings.warn(
+        f"Attempted to save '{name}' with unregistered class `{type(obj).__name__}`; "
+        f"field will fall back to class default on load.",
+        UserWarning,
+        stacklevel=2,
+    )
     return {"__type__": "unknown", "data": str(obj)}
 
 
@@ -366,12 +456,51 @@ def deserialize_node(data: Any, _tensor_source: Optional[dict[str, jax.Array]] =
             return _tensor_source[data["key"]]
         if node_type == "ndarray":
             return jnp.asarray(np.asarray(data["data"]))
+        if node_type == "dtype":
+            return np.dtype(data["name"])
         if node_type == "list":
-            return [deserialize_node(i, _tensor_source) for i in data["data"]]
+            items = [deserialize_node(i, _tensor_source) for i in data["data"]]
+            return [i for i in items if i is not _USE_CLASS_DEFAULT]
         if node_type == "tuple":
-            return tuple(deserialize_node(i, _tensor_source) for i in data["data"])
+            items = [deserialize_node(i, _tensor_source) for i in data["data"]]
+            return tuple(i for i in items if i is not _USE_CLASS_DEFAULT)
         if node_type == "dict":
-            return {k: deserialize_node(v, _tensor_source) for k, v in data["data"].items()}
+            out = {}
+            for k, v in data["data"].items():
+                val = deserialize_node(v, _tensor_source)
+                if val is not _USE_CLASS_DEFAULT:
+                    out[k] = val
+            return out
+        if node_type == "callable":
+            # Guard with .get() in case a handmade/older dict lacks qualname
+            mod_name = data.get("module")
+            qual_name = data.get("qualname") or data.get("name")
+            if mod_name and qual_name:
+                try:
+                    target: Any = importlib.import_module(mod_name)
+                    for part in qual_name.split("."):
+                        target = getattr(target, part)
+                    return target
+                except Exception as exc:
+                    warnings.warn(
+                        f"Could not re-import callable '{mod_name}.{qual_name}' ({exc}); falling back to class default.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+            return _USE_CLASS_DEFAULT
+        if node_type == "partial":
+            func = deserialize_node(data["func"], _tensor_source)
+            if func is _USE_CLASS_DEFAULT or not callable(func):
+                return _USE_CLASS_DEFAULT
+            args = [deserialize_node(a, _tensor_source) for a in data.get("args", [])]
+            keywords = {k: deserialize_node(v, _tensor_source) for k, v in data.get("keywords", {}).items()}
+            if any(a is _USE_CLASS_DEFAULT for a in args) or any(v is _USE_CLASS_DEFAULT for v in keywords.values()):
+                return _USE_CLASS_DEFAULT
+            return functools.partial(func, *args, **keywords)
+        if node_type in ("class_default", "unknown"):
+            # Both new unserializable closures ("class_default") AND legacy checkpoints ("unknown")
+            # cleanly defer to the class's default attribute value instead of injecting a raw dict/str!
+            return _USE_CLASS_DEFAULT
         return data
 
     cls_name = data.get("__class__")
@@ -380,13 +509,27 @@ def deserialize_node(data: Any, _tensor_source: Optional[dict[str, jax.Array]] =
         if cls is None:
             raise ValueError(f"Class '{cls_name}' is not registered and cannot be loaded.")
 
+        used_raw_new = False
         try:
-            instance = cls()
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=UserWarning)
+                instance = cls()
         except TypeError:
             instance = object.__new__(cls)
+            used_raw_new = True
 
+        set_keys: set[str] = set()
         for k, v in data["state"].items():
-            object.__setattr__(instance, k, deserialize_node(v, _tensor_source))
+            val = deserialize_node(v, _tensor_source)
+            if val is _USE_CLASS_DEFAULT:
+                # If `cls()` succeeded, `instance` already holds the live default for `k`—do not overwrite it!
+                continue
+            object.__setattr__(instance, k, val)
+            set_keys.add(k)
+
+        if used_raw_new:
+            _populate_missing_defaults(instance, cls, set_keys)
+
         return instance
 
     return data
@@ -399,8 +542,7 @@ def save_data(
     compresslevel: int = 2,
 ) -> Path:
     """
-    Saves FT modules to `.safetensors` (default, compact binary + JSON metadata header)
-    or legacy gzipped JSON (`safetensors=False`).
+    Saves FT modules to `.safetensors or gzipped JSON.
     """
     file_path = Path(filename)
     # Respect explicit legacy extensions (.json.gz / .gz) if caller didn't rename the path,
@@ -465,7 +607,6 @@ def save_data(
 def load_data(filename: str | Path, safetensors: Optional[bool] = None) -> Any:
     """
     Loads FT modules from `.safetensors` or gzipped JSON.
-    When `safetensors=None` (default), auto-detects the format from the file's magic bytes!
     """
     file_path = Path(filename).resolve()
     if not file_path.exists() and file_path.suffix == "" and file_path.with_suffix(".safetensors").exists():
@@ -526,7 +667,6 @@ def load_data(filename: str | Path, safetensors: Optional[bool] = None) -> Any:
 class JAXCompileFilter(logging.Filter):
     """
     Filter for only logging a whitelist of particular functions to skip basic primitives/lower level functions.
-    Primarily used for debugging or benchmarking.
     """
 
     def __init__(self, name: str = "", whitelist: Optional[tuple[str]] = None) -> None:

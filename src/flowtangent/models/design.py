@@ -1,12 +1,12 @@
 import warnings
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Literal, Optional
 
 import blackjax
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import optimistix as optx
-from beartype.typing import Callable
+from beartype.typing import Callable, Sequence
 from jax.flatten_util import ravel_pytree
 
 from .. import utils as ftu
@@ -64,7 +64,7 @@ class Parameter(Module):
             object.__setattr__(self, "path", TreePath(path="", name=self.name))
 
         if self.name == "Parameter":
-            raise ValueError("Parameters must be given a name matching a value in the design space dataset.")
+            warnings.warn("Parameters must be given a name matching a value in the design space dataset.")
 
     @property
     def value(self):
@@ -300,7 +300,7 @@ class Requirement(Parameter):
 
 class LatentBijector(Module):
     r"""
-    Applies requirement constraints to condition design spaces
+    Applies requirement constraints to condition design spaces.
 
     Smooth $C^{\infty}$ diffeomorphism between unconstrained solver coordinates u in $R^{D_{free}}$
     and constrained latent coordinates $x \in R^D$.
@@ -506,7 +506,6 @@ class DesignSpace(Module):
         Creates an out-of-core Iterable DataLoader that streams [X_batch, Y_batch]
         matrices on the fly, optimized for chunked storage backends.
         """
-
         if test_split is not None:
             assert split_key is not None, "Creating a test dataloader requires a split_key."
             train_data, test_data = random_split(self.dataset, [1.0 - test_split, test_split], split_key)  # type: ignore
@@ -1039,7 +1038,7 @@ class DesignSpace(Module):
                 hi_arr = hi_arr.at[k_ax].set(jnp.minimum(hi_arr[k_ax], z_hi))
                 if float(lo_arr[k_ax]) >= float(hi_arr[k_ax]):
                     raise ValueError(
-                        f"Infeasible hard box bounds on '{r_name}' (latent z[{k_ax}] in [{lo_arr[k_ax]}, {hi_arr[k_ax]}])."
+                        f"Infeasible hard box bounds on '{r_name}' (latent z[{k_ax}] in [{lo_arr[k_ax]}, {hi_arr[k_ax]}])."  #noqa: E501
                     )
 
         bounds_spec = latent_bounds if latent_bounds is not None else self.latent_bounds
@@ -1269,7 +1268,7 @@ class ActiveSpace(DesignSpace):
         """
         Smooth solver log-potential <= 0 combining:
           1. Epistemic hull trust barriers (`Parameter.evaluate_log_trust`)
-          2. Soft probabilistic & deterministic `Requirement` log-potentials
+          2. Soft probabilistic & deterministic `Requirement` log-potentials.
         """
         preds, full_means, full_vars = self._unpack_single_eval(x, surrogate_view=surrogate_view)
         if not preds.is_probabilistic or full_vars is None:

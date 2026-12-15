@@ -7,7 +7,6 @@ def test_evaluate_requirements_regression(ndarrays_regression):
     Snapshots the exact numeric outputs of a JAX process.
     If the underlying math changes in the future, this test will fail.
     """
-
     # 1. Setup and run your complex JAX process (mocked here)
     # process = ftp.VORJAX(...)
     # x = jnp.array([1.0, 2.0])

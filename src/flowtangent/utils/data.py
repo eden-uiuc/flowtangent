@@ -17,7 +17,7 @@ appends—to support active learning loops without mutating the original source 
 
 import importlib.util
 
-_DATA_REQUIRED_PACKAGES = ("torch", "zarr", "xarray", "polars", "dask", "pyarrow", "h5py", "netcdf4", "numcodecs")
+_DATA_REQUIRED_PACKAGES = ("torch", "zarr", "xarray", "polars", "dask", "pyarrow", "h5py", "netCDF4", "numcodecs")
 _MISSING_DATA_DEPS = [pkg for pkg in _DATA_REQUIRED_PACKAGES if importlib.util.find_spec(pkg) is None]
 
 if _MISSING_DATA_DEPS:
@@ -256,6 +256,7 @@ def slice_data(data: Any, split_indices: Union[int, Sequence[int]], chunk_idx: i
         split_indices (Union[int, list[int]]): A positive number of equal-sized
             sections, or split positions along the final axis, as for `jnp.split`.
         chunk_idx (int): Chunk index; negative indices count from the last chunk.
+        slice_output (bool): If true, slices output instead of input.
 
     Returns:
         Any: A `SlicedDataLoader`, a feature array chunk, or `(chunk, Y)` for paired data.
@@ -964,7 +965,6 @@ def load_dataset(source: Union[str, Path, Any], *args, **kwargs) -> Dataset:
     Returns:
         Dataset: The initialized, type-specific subclass of `ft.Dataset`.
     """
-
     if source is None:
         raise ValueError("ft.Dataset requires a source when instantiated directly.")
 
@@ -1472,16 +1472,16 @@ class ArrayDataset(Dataset):
         *arrays: Positional arguments of matching-length JAX or NumPy arrays.
     """
 
-    arrays: tuple
+    arrays: jax.Array
 
-    def __init__(self, *arrays):
+    def __init__(self, arrays):
         assert all(arrays[0].shape[0] == array.shape[0] for array in arrays), "Size mismatch"
-        object.__setattr__(self, "arrays", arrays)
-        # Bypassing source/proxy entirely since we use positional indexing
+        self.arrays = arrays
+        super().__init__(source="Arrays", proxy=MemoryProxy({"x_" + str(idx): arr for idx, arr in enumerate(arrays)}))
 
-    def __getitem__(self, index: int | slice) -> tuple:
+    def __getitem__(self, index: int | slice) -> dict:
         """Retrieves an index or slice positionally across all internal arrays."""
-        return tuple(array[index] for array in self.arrays)
+        return {"x_" + str(idx): arr[index] for idx, arr in enumerate(self.arrays)}
 
     def __len__(self) -> int:
         """Returns the shared length of the arrays."""
@@ -1595,7 +1595,6 @@ class XArrayDataset(Dataset):
 
     def dropna(self, columns: list[str], chunk_size: int = 10_000, **compute_kwargs) -> "Dataset":
         """Returns a new Dataset with NaN rows filtered out using the out-of-core compute engine."""
-
         with self.proxy._compute_engine(chunk_size=chunk_size, **compute_kwargs) as lazy_ds:
             global_valid_mask = None
 

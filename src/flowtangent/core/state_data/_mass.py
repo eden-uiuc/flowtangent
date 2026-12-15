@@ -29,7 +29,7 @@ class Mass(StateData):
     This class extends the Conditions base class to specifically handle mass-related
     parameters and calculations.
 
-    Attributes
+    Attributes:
     ----------
     name : str
         The name of the mass conditions.
@@ -45,7 +45,7 @@ class Mass(StateData):
     breakdown : Conditions
         A nested Conditions object representing the breakdown of mass components.
 
-    Notes
+    Notes:
     -----
     All attributes are initialized using default factories to ensure each instance
     has its own copy of mutable objects.

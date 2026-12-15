@@ -20,6 +20,8 @@ def gaussian_interval_logprob(
     upper: float | jax.Array | None,
 ) -> jax.Array:
     """
+    Calculates Gaussian log-CDF between 'lower' and 'upper'.
+
     Exact, tail-safe log P(lower <= N(val, sigma^2) <= upper) in (-inf, 0.0].
     Maintains smooth, non-vanishing concave gradients (-0.5 * z^2) past 100 sigma.
     """

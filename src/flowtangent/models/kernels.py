@@ -101,7 +101,7 @@ class ConstantKernel(Kernel):
         return {"constant_value": jnp.exp(self.constant_value)}
 
 
-class WhiteKernel(Kernel):
+class White(Kernel):
     """
     White noise kernel. Returns noise_level if x1 == x2, else 0.
     In practice, usually added directly to the diagonal of the covariance matrix.
@@ -122,8 +122,8 @@ class WhiteKernel(Kernel):
         return {"noise_level": jnp.exp(self.noise_level)}
 
 
-class DotProductKernel(Kernel):
-    """Dot-product (linear) kernel: k(x, y) = sigma_0^2 + x * y"""
+class DotProduct(Kernel):
+    """Dot-product (linear) kernel: k(x, y) = sigma_0^2 + x * y."""
 
     sigma_0: jax.Array
 
@@ -190,7 +190,7 @@ class RBFKernel(Kernel):
         return {"lengthscales": jnp.exp(self.lengthscales), "variance": jnp.exp(self.variance)}
 
 
-class Matern52Kernel(Kernel):
+class Matern52(Kernel):
     lengthscales: jax.Array
     variance: jax.Array
 
@@ -235,7 +235,7 @@ class Matern52Kernel(Kernel):
         return {"lengthscales": jnp.exp(self.lengthscales), "variance": jnp.exp(self.variance)}
 
 
-class RationalQuadraticKernel(Kernel):
+class RationalQuadratic(Kernel):
     """
     Equivalent to adding together many RBF kernels with different lengthscales.
     Excellent for data featuring variations across multiple scales.
@@ -259,7 +259,7 @@ class RationalQuadraticKernel(Kernel):
         return {"lengthscale": jnp.exp(self.lengthscale), "alpha": jnp.exp(self.alpha)}
 
 
-class ExpSineSquaredKernel(Kernel):
+class ExpSineSquared(Kernel):
     """
     Also known as the Periodic Kernel.
     Models functions that repeat themselves exactly.
