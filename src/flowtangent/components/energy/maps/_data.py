@@ -76,6 +76,7 @@ def __dir__():
         return [f.stem for f in _MAP_DIR.glob("*.json")] + ["load_map"]
     return []
 
+
 def generate_stub():
     lines = [
         "from typing import Any",

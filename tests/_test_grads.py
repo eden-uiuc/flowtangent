@@ -17,8 +17,8 @@ def _assert_grad_finite_and_accurate(fn, x: jax.Array, order: int = 1, rtol: flo
 @pytest.mark.parametrize(
     "u_probe",
     [
-        jnp.array([-25.0, 0.0, 25.0]),   # Extreme latent tails + origin (tests sigmoid/exp overflow safety)
-        jnp.array([-1.5, 0.25, 3.1]),    # Smooth interior points
+        jnp.array([-25.0, 0.0, 25.0]),  # Extreme latent tails + origin (tests sigmoid/exp overflow safety)
+        jnp.array([-1.5, 0.25, 3.1]),  # Smooth interior points
     ],
 )
 def test_bounded_bijection_invertibility_and_log_det_grad(u_probe: jax.Array):
@@ -54,9 +54,9 @@ def test_bounded_bijection_invertibility_and_log_det_grad(u_probe: jax.Array):
 @pytest.mark.parametrize(
     "std_probe",
     [
-        jnp.array([0.0, 1e-12, 0.02]),   # Zero / near-zero variance (tests sqrt(0) NaN-gradient trap!)
+        jnp.array([0.0, 1e-12, 0.02]),  # Zero / near-zero variance (tests sqrt(0) NaN-gradient trap!)
         jnp.array([0.01, 0.04, 0.049]),  # Inside trust region
-        jnp.array([0.06, 0.15, 1.0]),    # Saturated exterior penalty region
+        jnp.array([0.06, 0.15, 1.0]),  # Saturated exterior penalty region
     ],
 )
 def test_trust_and_requirement_penalty_gradients_have_no_nan_leaks(std_probe: jax.Array):

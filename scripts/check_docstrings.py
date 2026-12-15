@@ -35,6 +35,7 @@ def _extract_documented_attributes(doc: str) -> set[str]:
     # Matches indented `field_name:` or `field_name (type):` lines
     return set(re.findall(r"^[ \t]{2,8}([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\([^)]*\))?:", block, re.MULTILINE))
 
+
 # Subtrees of ft.Module that implement mathematical models/algorithms requiring provenance
 ALGORITHMIC_BASES = {"Surrogate", "Kernel", "Manifold"}
 
@@ -48,6 +49,7 @@ def _requires_references(cls: type, doc: str) -> bool:
         return True
     mro_names = {c.__name__ for c in cls.__mro__}
     return bool(mro_names & ALGORITHMIC_BASES)
+
 
 def audit_registry_docstrings(
     filter_files: set[Path] | None = None,
@@ -80,9 +82,7 @@ def audit_registry_docstrings(
         # 1. Check public Equinox / dataclass fields declared directly on `cls` (or inherited undocumented ones)
         own_annotations = cls.__dict__.get("__annotations__", {})
         pub_fields = [
-            f.name
-            for f in dataclasses.fields(cls)
-            if f.name in own_annotations and not f.name.startswith("_")
+            f.name for f in dataclasses.fields(cls) if f.name in own_annotations and not f.name.startswith("_")
         ]
 
         if pub_fields:
@@ -107,7 +107,7 @@ def audit_registry_docstrings(
         # 3. Catch unescaped LaTeX control chars (`\theta` -> TAB, `\frac` -> FormFeed, `\beta` -> Backspace)
         if ("$$" in doc or "$" in doc) and any(ch in raw_doc for ch in ("\t", "\f", "\b", "\x07")):
             errors.append(
-                f"{rel_path}:{lineno}: FT005 `{cls_name}` has corrupted LaTeX escapes (\\t/\\f/\\b); use raw `r\"\"\"`!"
+                f'{rel_path}:{lineno}: FT005 `{cls_name}` has corrupted LaTeX escapes (\\t/\\f/\\b); use raw `r"""`!'
             )
 
         # 4. Require `References:` on mathematical / algorithmic concrete modules (no `None` boilerplate!)

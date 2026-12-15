@@ -1038,7 +1038,7 @@ class DesignSpace(Module):
                 hi_arr = hi_arr.at[k_ax].set(jnp.minimum(hi_arr[k_ax], z_hi))
                 if float(lo_arr[k_ax]) >= float(hi_arr[k_ax]):
                     raise ValueError(
-                        f"Infeasible hard box bounds on '{r_name}' (latent z[{k_ax}] in [{lo_arr[k_ax]}, {hi_arr[k_ax]}])."  #noqa: E501
+                        f"Infeasible hard box bounds on '{r_name}' (latent z[{k_ax}] in [{lo_arr[k_ax]}, {hi_arr[k_ax]}])."  # noqa: E501
                     )
 
         bounds_spec = latent_bounds if latent_bounds is not None else self.latent_bounds

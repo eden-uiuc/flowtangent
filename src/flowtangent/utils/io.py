@@ -153,6 +153,7 @@ _ORJSON_SAFE_DTYPES = {
 }
 _SAFETENSORS_SAFE_DTYPES = _ORJSON_SAFE_DTYPES | {np.dtype("float16")}
 
+
 def _populate_missing_defaults(instance: Any, cls: type, set_keys: set[str]) -> None:
     """Fills unset declared dataclass fields using field defaults or matching `__init__` defaults."""
     if not dataclasses.is_dataclass(cls):
@@ -177,8 +178,8 @@ def _populate_missing_defaults(instance: Any, cls: type, set_keys: set[str]) -> 
         elif f.default_factory is not dataclasses.MISSING:
             object.__setattr__(instance, f.name, f.default_factory())
         elif f.name in init_defaults:
-
             object.__setattr__(instance, f.name, init_defaults[f.name])
+
 
 def _get_cached_default(cls: type) -> tuple[bool, Any]:
     cached = _DEFAULT_INSTANCE_CACHE.get(cls)
@@ -209,6 +210,7 @@ def _normalize_for_safetensors(host_arr: np.ndarray) -> np.ndarray:
         host_arr = np.ascontiguousarray(host_arr, dtype=host_arr.dtype.newbyteorder("="))
     return host_arr
 
+
 def _is_importable_callable(fn: Any) -> bool:
     """True if `fn` is a top-level named function/callable importable by module + qualname."""
     mod_name = getattr(fn, "__module__", None)
@@ -225,6 +227,7 @@ def _is_importable_callable(fn: Any) -> bool:
         return target is fn
     except Exception:
         return False
+
 
 def serialize_node(
     obj: Any,

@@ -23,6 +23,7 @@ _SKIP_LAZY_EXPORTS = (
     "flowtangent.utils.data",
 )
 
+
 def _sweep_module_exports(pkg: ModuleType, visited: set[str] | None = None) -> None:
     """Recursively imports lazy subpackages containing `ft.Module` definitions."""
     if visited is None:
@@ -55,7 +56,7 @@ CUSTOM_FACTORIES: dict[str, Callable[[], Any]] = {
         penalty=jnp.zeros(1),
         log_potential=jnp.ones(1),
     ),
-    "Residual": lambda: ft.solve._implicit.Residual(value_func=lambda s: jnp.zeros(1))
+    "Residual": lambda: ft.solve._implicit.Residual(value_func=lambda s: jnp.zeros(1)),
 }
 
 # Subpackages allowed to use automatic signature-based dummy arguments
@@ -68,8 +69,12 @@ _AUTO_FACTORY_PREFIXES = (
 STANDARD_ARG_FACTORIES: dict[str, Callable[[], Any]] = {
     "key": lambda: jax.random.key(42),
     "mask": lambda: jnp.ones(3),
-    "dataset": lambda: ft.utils.data.ArrayDataset([np.zeros(3)]*2),
-    "parameters": lambda: (ft.models.design.Parameter(name="x_0",),),
+    "dataset": lambda: ft.utils.data.ArrayDataset([np.zeros(3)] * 2),
+    "parameters": lambda: (
+        ft.models.design.Parameter(
+            name="x_0",
+        ),
+    ),
     "in_dim": lambda: 3,
     "out_dim": lambda: 2,
     "input_dim": lambda: 3,
@@ -93,6 +98,7 @@ STANDARD_ARG_FACTORIES: dict[str, Callable[[], Any]] = {
     "manifolds": lambda: (ft.models.manifolds.Passthrough(3),) * 2,
 }
 
+
 def _build_auto_factory(cls: type, required_params: list[inspect.Parameter]) -> Callable[[], Any] | None:
     """Builds a factory from STANDARD_ARG_FACTORIES if every required param is known."""
     if not cls.__module__.startswith(_AUTO_FACTORY_PREFIXES):
@@ -104,6 +110,7 @@ def _build_auto_factory(cls: type, required_params: list[inspect.Parameter]) -> 
 
     param_names = [p.name for p in required_params]
     return lambda cls=cls, names=param_names: cls(**{n: STANDARD_ARG_FACTORIES[n]() for n in names})
+
 
 # Explicit opt-out ONLY for concrete ft.Module subclasses that intentionally hold non-serializable
 # runtime state (e.g., raw Python closures or external solver handles). Document why if used!
@@ -160,6 +167,7 @@ def _collect_registry_contracts() -> tuple[list[tuple[str, Callable[[], Any]]], 
 
 MODULE_CASES, UNCOVERED_MODULES = _collect_registry_contracts()
 
+
 def test_all_registered_modules_are_covered():
     """Fails loudly whenever a concrete ft.Module lacks a zero-arg default or CUSTOM_FACTORIES entry."""
     assert len(ft.utils.base.FLOWTANGENT_REGISTRY) > 0, "FLOWTANGENT_REGISTRY failed to populate."
@@ -173,6 +181,7 @@ def test_all_registered_modules_are_covered():
             f"{len(UNCOVERED_MODULES)} registered ft.Module class(es) require mandatory __init__ args "
             f"and are missing from CUSTOM_FACTORIES in tests/test_contracts.py:\n{missing_report}"
         )
+
 
 _JIT_REQUIRED_PREFIXES = (
     "flowtangent.models.surrogates",
@@ -188,6 +197,7 @@ NON_SERIALIZABLE_MODULES: set[str] = {
     "Parameter",
 }
 
+
 @pytest.mark.slow
 @pytest.mark.parametrize("cls_name,factory", MODULE_CASES, ids=[c[0] for c in MODULE_CASES])
 def test_serialization_and_component_jit_contracts(cls_name: str, factory: Callable[[], Any], tmp_path: Path):
@@ -199,6 +209,7 @@ def test_serialization_and_component_jit_contracts(cls_name: str, factory: Calla
 
     # XLA JIT boundary check ONLY for pure computational submodules (models, kernels, surrogates)
     if type(obj).__module__.startswith(_JIT_REQUIRED_PREFIXES):
+
         @eqx.filter_jit
         def _pass_through_jit(module):
             leaves = jax.tree_util.tree_leaves(eqx.filter(module, eqx.is_array))
@@ -219,6 +230,7 @@ def test_serialization_and_component_jit_contracts(cls_name: str, factory: Calla
     reloaded_gz = ft.load_data(ftz_path)
     ft.utils.tree.assert_equivalent(obj, reloaded_gz)
 
+
 def test_fresh_process_lazy_registry_resolution(tmp_path: Path):
     """Verifies ft.load_data resolves unimported lazy submodules in a cold Python interpreter."""
     assert MODULE_CASES, "Need at least one constructible module for cold-load test."
@@ -227,9 +239,7 @@ def test_fresh_process_lazy_registry_resolution(tmp_path: Path):
     st_path = ft.save_data(obj, tmp_path / "cold_load.safetensors", safetensors=True)
 
     code = (
-        "import flowtangent as ft; "
-        f"m = ft.load_data(r'{st_path}'); "
-        f"assert type(m).__name__ == '{type(obj).__name__}'"
+        f"import flowtangent as ft; m = ft.load_data(r'{st_path}'); assert type(m).__name__ == '{type(obj).__name__}'"
     )
     res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert res.returncode == 0, f"Cold-process load_data failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"

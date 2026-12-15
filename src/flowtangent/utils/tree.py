@@ -559,6 +559,7 @@ def get_all_targets(s: Any, input_map: Sequence[str | tuple | TreePath]) -> tupl
     """Retrieves all targets (applying slices) for a sequence of paths in a single pass."""
     return tuple(get_target(s, path) for path in input_map)
 
+
 def _callables_match(la: Any, lb: Any) -> bool:
     """Compares two callables, warning only on uninspectable closures/lambdas."""
     if la is lb:
@@ -703,7 +704,9 @@ def assert_equivalent(a: Any, b: Any, context: str = "") -> None:
     if diffs:
         prefix = f"[{context}] " if context else ""
         joined = "\n  - ".join(diffs)
-        raise AssertionError(f"{prefix}`{type(a).__name__}` equivalence check failed ({len(diffs)} diff(s)):\n  - {joined}")
+        raise AssertionError(
+            f"{prefix}`{type(a).__name__}` equivalence check failed ({len(diffs)} diff(s)):\n  - {joined}"
+        )
 
 
 def compute_tree_delta(old_tree: Any, new_tree: Any) -> tuple[list[int], list[Any]]:
@@ -993,6 +996,7 @@ def scan_for_invalid_JAX_types(pytree: Any, name: Optional[str] = None) -> None:
     if not found_invalid:
         print(f"{scan_name} is a valid PyTree.\n")
 
+
 def find_static_arrays(tree: Any) -> list[tuple[str, str]]:
     """Finds JAX or NumPy arrays trapped inside `eqx.field(static=True)` or opaque static objects.
 
@@ -1060,6 +1064,7 @@ def find_static_arrays(tree: Any) -> list[tuple[str, str]]:
 
     _walk(tree, type(tree).__name__, is_static_ctx=False)
     return trapped
+
 
 def find_unhashable_static_leaves(tree: Any) -> list[tuple[str, str, str]]:
     """Scans a PyTree (including `eqx.field(static=True)` attributes) for unhashable static values.
@@ -1179,6 +1184,8 @@ def assert_jit_hashable(tree: Any) -> None:
             f"PyTree `{type(tree).__name__}` contains {len(issues)} unhashable static element(s) "
             f"that will crash `@eqx.filter_jit`:\n" + "\n".join(lines)
         )
+
+
 # -----------------------------------------------------------------------------
 # EXPLICIT FACADE EXPORTS
 # -----------------------------------------------------------------------------

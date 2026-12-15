@@ -498,9 +498,7 @@ class VariationalAutoencoder(Manifold):
     encoder: eqx.nn.MLP
     decoder: eqx.nn.MLP
 
-    def __init__(
-        self, key, input_dim: int, latent_dim: int, width: int = 128, depth: int = 3, activation=jax.nn.gelu
-    ):
+    def __init__(self, key, input_dim: int, latent_dim: int, width: int = 128, depth: int = 3, activation=jax.nn.gelu):
         k1, k2 = jax.random.split(key)
 
         self.input_dim = input_dim

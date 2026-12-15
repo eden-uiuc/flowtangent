@@ -30,7 +30,9 @@ def test_surrogate_and_active_space_synthetic_canary(rng_key: jax.Array, tmp_pat
     # -------------------------------------------------------------------------
     # ADAPT Step 1: Instantiate & fit a lightweight FT Surrogate (e.g. M=16 inducing points, ~80 steps)
     # -------------------------------------------------------------------------
-    model = ft.models.surrogates.SVGPR(key=jax.random.key(42), input_dim=2, output_dim=1, kernel=ft.models.kernels.Matern52(input_dim=2))
+    model = ft.models.surrogates.SVGPR(
+        key=jax.random.key(42), input_dim=2, output_dim=1, kernel=ft.models.kernels.Matern52(input_dim=2)
+    )
     model = model.fit(X_train, Y_train, num_steps=80)
     pytest.skip("Wire ActiveSpace constructor below.")
 
