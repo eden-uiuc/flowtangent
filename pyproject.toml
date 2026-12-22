@@ -197,7 +197,7 @@ ignore-nested-functions = true
 ignore-nested-classes = true
 ignore-overloaded-functions = true
 ignore-set-decorators = ["overload", "typing.overload"]
-fail-under = 35               # Adjust upward (e.g. 90) once xfoil-4d triage is complete
+fail-under = 40               # Adjust upward over time
 exclude = ["tests", "exp", "scripts", "docs", ".venv"]
 verbose = 1                   # 1 = summary table per file; 2 = exact missing symbol names
 color = true

@@ -2610,7 +2610,7 @@ class MATDataset(Dataset):
             with h5py.File(file_path, "r") as f:
                 for k in f.keys():
                     if not k.startswith("#"):
-                        data_dict[k] = f[k][...]
+                        data_dict[k] = f[k][...]  #type: ignore
 
         if not data_dict:
             raise ValueError(f"No valid variables found in MAT file '{file_path}'")

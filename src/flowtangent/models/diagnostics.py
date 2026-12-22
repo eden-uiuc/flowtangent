@@ -1026,19 +1026,19 @@ def evaluate_calibration(
         z_var = float(np.var(resid / safe_std))
 
         if _HAS_UCT:
-            cal = uct.metrics.get_all_average_calibration(yp, safe_std, yt, num_bins=num_cal_bins, verbose=False)
-            sharp = uct.metrics.get_all_sharpness_metrics(safe_std, verbose=False)
-            scores = uct.metrics.get_all_scoring_rule_metrics(
+            cal = uct.metrics.get_all_average_calibration(yp, safe_std, yt, num_bins=num_cal_bins, verbose=False)  #type: ignore
+            sharp = uct.metrics.get_all_sharpness_metrics(safe_std, verbose=False) #type: ignore
+            scores = uct.metrics.get_all_scoring_rule_metrics( #type: ignore
                 yp[score_idx],
                 safe_std[score_idx],
                 yt[score_idx],
                 resolution=99,
                 scaled=True,
                 verbose=False,
-            )
-            exp_p, obs_p = uct.metrics_calibration.get_proportion_lists_vectorized(
+            ) #type: ignore
+            exp_p, obs_p = uct.metrics_calibration.get_proportion_lists_vectorized( #type: ignore
                 yp, safe_std, yt, num_bins=num_cal_bins, prop_type="interval"
-            )
+            ) 
             results[name] = OutputCalibration(
                 mae=mae,
                 rmse=rmse,
@@ -1133,7 +1133,7 @@ def evaluate_sliced_errors(
     Raises:
         ValueError: If any slice feature length does not match ``test_y``.
     """
-    
+
     if hasattr(preds_or_surrogate, "predict"):
         preds = preds_or_surrogate.predict(test_x, compute_derivatives=False)
     else:

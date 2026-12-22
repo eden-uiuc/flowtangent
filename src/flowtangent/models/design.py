@@ -236,7 +236,7 @@ class Parameter(Module):
 
 
 class RequirementEvaluation(Module):
-    """Structured Equinox PyTree payload returned by :meth:`Requirement.evaluate`.
+    r"""Structured Equinox PyTree payload returned by :meth:`Requirement.evaluate`.
 
     Bundles deterministic constraint margins and penalty costs alongside optional
     probabilistic feasibility probabilities, log-likelihoods, and solver log-potentials
@@ -1049,7 +1049,7 @@ class DesignSpace(Module):
 
         if test_split is not None:
             test_ds = StreamingDataset(
-                dataset=test_data,
+                dataset=test_data,  #type: ignore
                 in_names=in_names,
                 out_names=out_names,
                 batch_size=batch_size,
@@ -1137,7 +1137,7 @@ class DesignSpace(Module):
 
         return self.surrogate.predict(x, compute_derivatives)
 
-    def evaluate_requirements(self, x: jax.Array, compute_derivatives: bool = False) -> dict[str, Any]:
+    def evaluate_requirements(self, z: jax.Array, compute_derivatives: bool = False) -> dict[str, Any]:
         """Evaluate all registered :class:`Requirement` objects at latent coordinate ``x``.
 
         Merges decoded physical inputs with predicted surrogate mean outputs and optionally
@@ -1153,11 +1153,11 @@ class DesignSpace(Module):
                 :class:`RequirementEvaluation` payload.
         """
 
-        def _get_residuals(x_in):
-            preds = self.evaluate(x_in)
+        def _get_residuals(z_in):
+            preds = self.evaluate(z_in)
 
             # Combine physical inputs and predicted outputs into a single dictionary
-            full_dict = self.reconstruct(x_in)
+            full_dict = self.reconstruct(z_in)
             for i, p in enumerate(self.outputs):
                 full_dict[p.name] = jnp.squeeze(preds.mean, axis=0)[i]  # type: ignore
 
@@ -1168,12 +1168,12 @@ class DesignSpace(Module):
             return residuals
 
         # Execute standard evaluation
-        preds = self.evaluate(x)
-        full_dict = self.reconstruct(x)
+        preds = self.evaluate(z)
+        full_dict = self.reconstruct(z)
         for i, p in enumerate(self.outputs):
             full_dict[p.name] = jnp.squeeze(preds.mean, axis=0)[i]  # type: ignore
 
-        jacobians = jax.jacrev(_get_residuals)(x) if compute_derivatives else {}
+        jacobians = jax.jacrev(_get_residuals)(z) if compute_derivatives else {}
 
         results = {}
         for req in self.requirements:
@@ -1189,9 +1189,10 @@ class DesignSpace(Module):
     def sample_feasible(
         self,
         num_samples: int = 1000,
-        domain: str = "latent",
+        domain: Literal["latent", "primal"] = "latent",
+        extra_requirements: Sequence[Requirement] = (),
+        *,
         sampler: Optional[Any] = None,
-        target_requirements: Optional[list[str]] = None,
         batch_size: int = 256,
     ) -> jax.Array:
         """Scan ``self.dataset`` in batches to collect points satisfying registered requirements.
@@ -1214,7 +1215,7 @@ class DesignSpace(Module):
                 points are found across the dataset.
         """
 
-        req_names = target_requirements or [r.name for r in self.requirements]
+        req_names = extra_requirements or [r.name for r in self.requirements]
 
         if sampler is None:
             # Default to scanning the dataset in random order
@@ -1490,8 +1491,8 @@ class DesignSpace(Module):
 
     def augment_data(
         self,
-        new_latents: jax.Array,
         augment_fn: Callable,
+        new_latents: jax.Array,
         fixed_values: Optional[dict[str, jax.Array]] = None,
     ) -> "DesignSpace":
         """Query an external oracle at ``new_latents`` and append the observation to ``dataset``.
@@ -1577,7 +1578,7 @@ class DesignSpace(Module):
 
         if surrogate_epochs > 0:
             z_train_dl = LatentDataLoader(train_dl, new_manifold)
-            if test_split > 0.0 and test_dl is not None:
+            if test_split > 0.0 and test_dl is not None:  #type: ignore
                 z_test_dl = LatentDataLoader(test_dl, new_manifold)
                 new_surrogate = self.surrogate.fit(
                     z_train_dl, test_data=z_test_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn
@@ -1857,7 +1858,7 @@ class ActiveSpace(DesignSpace):
         return preds
 
     def domain_trust(self, z: Optional[jax.Array] = None, method: str = "exponential_trust", **kwargs) -> jax.Array:
-        """Evaluate an epistemic trust weight over the surrogate's predictive variances at ``x``.
+        r"""Evaluate an epistemic trust weight over the surrogate's predictive variances at ``x``.
 
         Args:
             x\z (Optional[jax.Array]): Latent coordinate vector or batch; uses live parameter
@@ -2079,11 +2080,11 @@ class ActiveSpace(DesignSpace):
         self,
         augment_fn: Callable,
         new_latents: Optional[jax.Array] = None,
+        fixed_values: Optional[dict[str, jax.Array]] = None,
         target_quantity: Optional[str] = None,
         opt_vars: Optional[list[str]] = None,
         method: str = "ei",
         maximize: bool = True,
-        fixed_values: Optional[dict[str, jax.Array]] = None,
         refit: bool = True,
         explore_kwargs: Optional[dict] = None,
         refit_kwargs: Optional[dict] = None,
@@ -2244,17 +2245,18 @@ class ActiveSpace(DesignSpace):
     def sample_feasible(
         self,
         num_samples: int = 1000,
-        method: Literal["dataset", "importance", "mcmc"] = "dataset",
         domain: Literal["latent", "primal"] = "latent",
-        key: Optional[jax.Array] = None,
         extra_requirements: Sequence[Requirement] = (),
+        *,
+        method: Literal["dataset", "importance", "mcmc"] = "dataset",
+        key: Optional[jax.Array] = None,
         fixed_latent: Optional[dict[int, float]] = None,
         prior_scales: Optional[jax.Array] = None,
         num_warmup: int = 300,
         num_chains: int = 4,
         init_pool_size: int = 16_384,
         **kwargs,
-    ) -> jax.Array | dict[str, jax.Array]:
+    ) -> jax.Array:
         """Draw feasible design ensembles via dataset filtering, GPU importance resampling, or BlackJAX NUTS.
 
         Compiles hard separable constraints into a :class:`LatentBijector`, freezes surrogate
@@ -2388,7 +2390,7 @@ class ActiveSpace(DesignSpace):
         steps_per_chain = max(1, (num_samples + num_chains - 1) // num_chains)
 
         adapt = blackjax.window_adaptation(blackjax.nuts, _target_logprob_u)
-        (_, tuned_params), _ = adapt.run(warmup_key, top_u_seeds[0], num_steps=num_warmup)
+        (_, tuned_params), _ = adapt.run(warmup_key, top_u_seeds[0], num_steps=num_warmup)  #type: ignore
         nuts_step = blackjax.nuts(_target_logprob_u, **tuned_params).step
         init_states = jax.vmap(lambda u_init: blackjax.nuts.init(u_init, _target_logprob_u))(top_u_seeds)
 

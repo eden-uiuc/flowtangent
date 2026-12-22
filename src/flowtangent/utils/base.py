@@ -254,7 +254,7 @@ def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: 
     Returns:
         Any: Equinox-compatible `dataclasses.Field` descriptor backed by a `jnp.empty` factory.
     """
-    
+
     resolved_shape = (shape,) if isinstance(shape, int) else shape
     return field(lambda: jnp.empty(resolved_shape, dtype=dtype), **kwargs)
 
@@ -270,7 +270,7 @@ def _resolve_class_annotations(namespace: dict[str, Any]) -> dict[str, Any]:
     """Read class annotations, supporting Python 3.14+ deferred annotations."""
     annotations = namespace.get("__annotations__", {})
     if not annotations and "__annotate_func__" in namespace:
-        import annotationlib
+        import annotationlib  #type: ignore
 
         annotate = annotationlib.get_annotate_from_class_namespace(namespace)
         if annotate is not None:
