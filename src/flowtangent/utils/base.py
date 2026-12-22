@@ -83,6 +83,7 @@ def field(*args: Any, **kwargs: Any) -> Any:
     import jax.numpy as jnp
     import flowtangent as ft
 
+
     class SectionSpec(eqx.Module):
         chord: float = ft.field(1.0)
         weights: jax.Array = ft.field(jnp.zeros(4))
@@ -169,6 +170,7 @@ def static_field(*args: Any, **kwargs: Any) -> Any:
     import equinox as eqx
     import flowtangent as ft
 
+
     class SolverConfig(eqx.Module):
         max_iter: int = ft.static_field(100)
         scheme: str = ft.static_field("rk4")
@@ -207,6 +209,7 @@ def method_field(
     import jax.nn as jnn
     import flowtangent as ft
 
+
     class LayerSpec(eqx.Module):
         activation: Callable = ft.method_field(jnn.silu)
     ```
@@ -237,6 +240,7 @@ def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: 
     import jax
     import flowtangent as ft
 
+
     class ContourBuffer(eqx.Module):
         coordinates: jax.Array = ft.empty_array((0, 2))
         camber: jax.Array = ft.empty_array()
@@ -266,7 +270,7 @@ def _resolve_class_annotations(namespace: dict[str, Any]) -> dict[str, Any]:
     """Read class annotations, supporting Python 3.14+ deferred annotations."""
     annotations = namespace.get("__annotations__", {})
     if not annotations and "__annotate_func__" in namespace:
-        import annotationlib  #type: ignore
+        import annotationlib  # type: ignore
 
         annotate = annotationlib.get_annotate_from_class_namespace(namespace)
         if annotate is not None:

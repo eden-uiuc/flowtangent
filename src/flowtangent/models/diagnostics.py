@@ -257,7 +257,9 @@ class OutputCalibration:
 
     ### Usage Example
     ```python
-    cal = OutputCalibration(mae=0.01, rmse=0.02, nrmse=0.05, r2=0.99)
+    cal = OutputCalibration(
+        mae=0.01, rmse=0.02, nrmse=0.05, r2=0.99
+    )
     ```
 
     Attributes:
@@ -362,7 +364,9 @@ class SlicingReport:
     report = SlicingReport(
         target_names=["CL"],
         slices={},
-        calibration=CalibrationReport(outputs={}, backend="pce"),
+        calibration=CalibrationReport(
+            outputs={}, backend="pce"
+        ),
     )
     ```
 
@@ -378,6 +382,7 @@ class SlicingReport:
 
 
 # --- Internal Sweep C^2 Helper ---
+
 
 def _compute_sweep_c2_for_target(
     sweep_np: np.ndarray,
@@ -469,6 +474,7 @@ def _compute_sweep_c2_for_target(
 
 # --- Diagnostic Functions ---
 
+
 def _fit_local_hyperplanes(
     dZ: jax.Array,
     dy: jax.Array,
@@ -530,6 +536,7 @@ def _fit_local_hyperplanes(
     r2 = jnp.where(ss_tot > 1e-15, jnp.clip(1.0 - ss_res / jnp.clip(ss_tot, min=1e-15), 0.0, 1.0), 1.0)
     return r2, grads
 
+
 def compute_manifold_complexity(
     Z: jax.Array,
     targets: jax.Array | dict[str, jax.Array],
@@ -566,7 +573,9 @@ def compute_manifold_complexity(
 
     Z = jnp.ones((64, 4))
     y = jnp.sum(Z, axis=1)
-    report = ft.compute_manifold_complexity(Z, {"CL": y}, num_bins=10, k_neighbors=4)
+    report = ft.compute_manifold_complexity(
+        Z, {"CL": y}, num_bins=10, k_neighbors=4
+    )
     ```
 
     Args:
@@ -695,6 +704,7 @@ def compute_manifold_complexity(
         k_plane_neighbors=k_plane,
     )
 
+
 def _summarize_cliff_geometry(
     z_a_pool: np.ndarray,
     z_b_pool: np.ndarray,
@@ -718,7 +728,9 @@ def _summarize_cliff_geometry(
 
     rng = np.random.default_rng(0)
     z_all = rng.normal(size=(50, 3))
-    summary = _summarize_cliff_geometry(z_all[:10], z_all, z_all, rng=rng, n_ref_trials=4)
+    summary = _summarize_cliff_geometry(
+        z_all[:10], z_all, z_all, rng=rng, n_ref_trials=4
+    )
     ```
 
     Args:
@@ -780,6 +792,7 @@ def _summarize_cliff_geometry(
         dominant_dim=int(np.argmax(dir_alignment)),
     )
 
+
 def find_top_cliffs(
     Z: jax.Array,
     targets: jax.Array | dict[str, jax.Array],
@@ -806,7 +819,9 @@ def find_top_cliffs(
 
     Z = jnp.array([[0.0, 0.0], [0.1, 0.0], [1.0, 0.0]])
     y = jnp.array([0.0, 5.0, 5.1])
-    report = ft.find_top_cliffs(Z, {"CL": y}, top_n=1, cliff_pool_size=2)
+    report = ft.find_top_cliffs(
+        Z, {"CL": y}, top_n=1, cliff_pool_size=2
+    )
     ```
 
     Args:
@@ -886,11 +901,10 @@ def find_top_cliffs(
                 )
             )
         cliffs_by_target[name] = pairs
-        geometry_by_target[name] = _summarize_cliff_geometry(
-            z_np[rows_np], z_np[cols_np], z_np, rng=np_rng
-        )
+        geometry_by_target[name] = _summarize_cliff_geometry(z_np[rows_np], z_np[cols_np], z_np, rng=np_rng)
 
     return CliffReport(cliffs=cliffs_by_target, min_dist=min_dist, geometry=geometry_by_target)
+
 
 def _unpack_eval(preds) -> tuple[jax.Array, jax.Array | None]:
     """Unpack mean and optional variance arrays from a prediction object.
@@ -950,7 +964,9 @@ def evaluate_calibration(
 
     y_true = jnp.array([[1.0], [2.0], [3.0]])
     y_pred = jnp.array([[1.1], [1.9], [3.1]])
-    report = ft.evaluate_calibration(y_pred, y_true, target_names=["CL"])
+    report = ft.evaluate_calibration(
+        y_pred, y_true, target_names=["CL"]
+    )
     ```
 
     Args:
@@ -1021,17 +1037,17 @@ def evaluate_calibration(
         z_var = float(np.var(resid / safe_std))
 
         if _HAS_UCT:
-            cal = uct.metrics.get_all_average_calibration(yp, safe_std, yt, num_bins=num_cal_bins, verbose=False)  #type: ignore
-            sharp = uct.metrics.get_all_sharpness_metrics(safe_std, verbose=False) #type: ignore
-            scores = uct.metrics.get_all_scoring_rule_metrics( #type: ignore
+            cal = uct.metrics.get_all_average_calibration(yp, safe_std, yt, num_bins=num_cal_bins, verbose=False)  # type: ignore
+            sharp = uct.metrics.get_all_sharpness_metrics(safe_std, verbose=False)  # type: ignore
+            scores = uct.metrics.get_all_scoring_rule_metrics(  # type: ignore
                 yp[score_idx],
                 safe_std[score_idx],
                 yt[score_idx],
                 resolution=99,
                 scaled=True,
                 verbose=False,
-            ) #type: ignore
-            exp_p, obs_p = uct.metrics_calibration.get_proportion_lists_vectorized( #type: ignore
+            )  # type: ignore
+            exp_p, obs_p = uct.metrics_calibration.get_proportion_lists_vectorized(  # type: ignore
                 yp, safe_std, yt, num_bins=num_cal_bins, prop_type="interval"
             )
             results[name] = OutputCalibration(
@@ -1108,7 +1124,9 @@ def evaluate_sliced_errors(
 
     x = jnp.linspace(0.0, 1.0, 20)[:, None]
     y = x.copy()
-    report = ft.evaluate_sliced_errors(y, x, y, target_names=["CL"], n_bins=4)
+    report = ft.evaluate_sliced_errors(
+        y, x, y, target_names=["CL"], n_bins=4
+    )
     ```
 
     Args:

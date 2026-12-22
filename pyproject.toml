@@ -114,6 +114,7 @@ ignore = [
     "D107",     # Skip public class inits - covered by class docstrings
     "D200",     # Allow multiline docstrings that fit on one line
     "D212",     # Allow brief summary on line that follows docstring opening quotes
+    "E501",     # Line lengths handled by ruff.format
     "E731",     # Allow lambda assignments (idiomatic in JAX functional code)
     "E741",     # Allow short math variable names (l, I, O)
     "F722",     # Required for jaxtyping shape annotations like Float[Array, "N D"]
@@ -129,11 +130,9 @@ ignore = [
 quote-style = "double" # Use double quotes for strings
 indent-style = "space" # Indent with 4 spaces
 skip-magic-trailing-comma = false  # Don't auto collapse things on separate lines
-
 line-ending = "auto"
-
 docstring-code-format = true
-docstring-code-line-length = 60
+docstring-code-line-length = 80
 
 [tool.ruff.lint.isort]
 # Import block order

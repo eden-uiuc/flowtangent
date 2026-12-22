@@ -55,15 +55,13 @@ def manifold_complexity(
         raise ValueError("ManifoldComplexityReport contains no target series.")
 
     has_c2 = report.sweep_c2 is not None and any(m.n_trajectories > 0 for m in report.sweep_c2.values())
-    has_plane = (
-        report.local_r2 is not None
-        and report.gradient_sensitivity is not None
-        and len(report.local_r2) > 0
-    )
+    has_plane = report.local_r2 is not None and report.gradient_sensitivity is not None and len(report.local_r2) > 0
     n_series = len(var_names)
 
     # Infer feature labels for directional gradient sensitivity bars
-    first_sens = next(iter(report.gradient_sensitivity.values())) if (has_plane and report.gradient_sensitivity) else None
+    first_sens = (
+        next(iter(report.gradient_sensitivity.values())) if (has_plane and report.gradient_sensitivity) else None
+    )
     dim = int(first_sens.shape[0]) if first_sens is not None else 0
     feat_labels = (
         list(feature_names)
@@ -102,10 +100,12 @@ def manifold_complexity(
     else:
         base_titles = ["Manifold Variogram", f"Local Lipschitz Gradients (k={report.k_neighbors})"]
         if has_plane:
-            base_titles.extend([
-                f"Local Tangent-Plane Fit R² (k={report.k_plane_neighbors})",
-                "Directional Gradient Sensitivity (RMS)",
-            ])
+            base_titles.extend(
+                [
+                    f"Local Tangent-Plane Fit R² (k={report.k_plane_neighbors})",
+                    "Directional Gradient Sensitivity (RMS)",
+                ]
+            )
         if has_c2:
             base_titles.append("Along-Sweep C² Smoothness & Chatter")
 
@@ -113,9 +113,7 @@ def manifold_complexity(
         n_rows = 1 if overlay else n_series
         specs = None
         plot_titles = (
-            tuple(base_titles)
-            if overlay
-            else tuple(f"{name} — {t}" for name in var_names for t in base_titles)
+            tuple(base_titles) if overlay else tuple(f"{name} — {t}" for name in var_names for t in base_titles)
         )
 
     fig = make_subplots(
@@ -138,7 +136,7 @@ def manifold_complexity(
         row_i: int,
         col_i: int,
         trace_name: str,
-         hex_or_color: str,
+        hex_or_color: str,
     ) -> None:
         """Uses step-filled polygons when overlay+bars coexist so layout.barmode='group' doesn't split histograms."""
         if overlay and has_plane and n_series > 1:
@@ -383,7 +381,9 @@ def manifold_complexity(
     # Axis titles across active panel coordinates
     active_rows = [1] if use_two_row_grid else list(range(1, n_rows + 1))
     for r in active_rows:
-        fig.update_xaxes(title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>", row=r, col=1)
+        fig.update_xaxes(
+            title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>", row=r, col=1
+        )
         fig.update_yaxes(title_text="Semivariance", row=r, col=1)
         fig.update_xaxes(title_text="Local Gradient |Δ<i>y</i>| / ‖Δ<i>Z</i>‖<sub>2</sub>", row=r, col=2)
         fig.update_yaxes(title_text="Frequency", row=r, col=2)
@@ -391,7 +391,9 @@ def manifold_complexity(
         if has_plane:
             r2_r, r2_c = (2, 1) if use_two_row_grid else (r, 3)
             s_r, s_c = (2, 2) if use_two_row_grid else (r, 4)
-            fig.update_xaxes(title_text="Local Linear Fit <i>R</i>²<sub>loc</sub>", range=[-0.02, 1.02], row=r2_r, col=r2_c)
+            fig.update_xaxes(
+                title_text="Local Linear Fit <i>R</i>²<sub>loc</sub>", range=[-0.02, 1.02], row=r2_r, col=r2_c
+            )
             fig.update_yaxes(title_text="Frequency", row=r2_r, col=r2_c)
             fig.update_xaxes(title_text="Coordinate", row=s_r, col=s_c)
             fig.update_yaxes(title_text="Normalized RMS |∂<i>y</i>/∂<i>z<sub>d</sub></i>|", row=s_r, col=s_c)
@@ -424,6 +426,7 @@ def manifold_complexity(
         ),
     )
     return fig
+
 
 def top_cliffs(
     report: CliffReport,
@@ -477,10 +480,12 @@ def top_cliffs(
             if dim >= 2
             else f"1D Midpoint Distribution ({feat_labels[0]})"
         )
-        subplot_titles.extend([
-            f"Cliff Pool Directional Jump Energy E[u<sub>d</sub>²]<br><sup>{geom_meta}</sup>",
-            f"Cliff Midpoint Regime Map<br><sup>{proj_subtitle}</sup>",
-        ])
+        subplot_titles.extend(
+            [
+                f"Cliff Pool Directional Jump Energy E[u<sub>d</sub>²]<br><sup>{geom_meta}</sup>",
+                f"Cliff Midpoint Regime Map<br><sup>{proj_subtitle}</sup>",
+            ]
+        )
 
     for i, p in enumerate(pairs):
         summary = (
@@ -627,6 +632,7 @@ def top_cliffs(
     )
     return fig
 
+
 def cliff_regime_summary(
     report: CliffReport,
     targets: Sequence[str] = ("CL", "log10_CD", "CM"),
@@ -662,10 +668,12 @@ def cliff_regime_summary(
             f"Collinearity={geom.collinearity:.2f}, "
             f"Cluster={geom.spatial_clustering_ratio:.2f}× random (n={len(geom.midpoints)})"
         )
-        subplot_titles.extend([
-            f"{t_name} — Pool Jump Energy E[u<sub>d</sub>²]<br><sup>{meta}</sup>",
-            f"{t_name} — Cliff Midpoint Regime Map ({feat_labels[d0]} vs. {feat_labels[d1]})",
-        ])
+        subplot_titles.extend(
+            [
+                f"{t_name} — Pool Jump Energy E[u<sub>d</sub>²]<br><sup>{meta}</sup>",
+                f"{t_name} — Cliff Midpoint Regime Map ({feat_labels[d0]} vs. {feat_labels[d1]})",
+            ]
+        )
 
     fig = make_subplots(
         rows=n_rows,
@@ -760,6 +768,7 @@ def cliff_regime_summary(
 
     return fig
 
+
 def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Template | str] = None) -> go.Figure:
     """Plot reliability diagrams with shaded miscalibration area for probabilistic outputs."""
     uq_items = [(k, v) for k, v in report.outputs.items() if v.expected_props is not None]
@@ -826,6 +835,7 @@ def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Temp
         margin=dict(l=60, r=40, t=75, b=60),
     )
     return fig
+
 
 def error_heatmaps(
     report: SlicingReport,

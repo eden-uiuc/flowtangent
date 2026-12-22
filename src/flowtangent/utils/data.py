@@ -185,7 +185,9 @@ class DataLoader(TorchDataLoader):
     import flowtangent as ft
 
     samples = [(np.ones(4), np.array([1.0])) for _ in range(8)]
-    loader = ft.utils.data.DataLoader(samples, batch_size=4, shuffle=False)
+    loader = ft.utils.data.DataLoader(
+        samples, batch_size=4, shuffle=False
+    )
     x_batch, y_batch = next(iter(loader))
     ```
 
@@ -230,12 +232,19 @@ class LatentDataLoader:
     import jax.numpy as jnp
     import flowtangent as ft
 
+
     class IdentityManifold:
         def encode(self, x):
             return x[:2]
 
-    raw_loader = ft.utils.data.DataLoader([(jnp.ones(4), jnp.zeros(1)) for _ in range(4)], batch_size=2)
-    latent_loader = ft.utils.data.LatentDataLoader(raw_loader, IdentityManifold())
+
+    raw_loader = ft.utils.data.DataLoader(
+        [(jnp.ones(4), jnp.zeros(1)) for _ in range(4)],
+        batch_size=2,
+    )
+    latent_loader = ft.utils.data.LatentDataLoader(
+        raw_loader, IdentityManifold()
+    )
     z_batch, y_batch = next(iter(latent_loader))
     ```
 
@@ -294,9 +303,16 @@ class SlicedDataLoader:
     import numpy as np
     import flowtangent as ft
 
-    base = ft.utils.data.DataLoader([(np.ones(6), np.zeros(2)) for _ in range(4)], batch_size=2)
-    sliced = ft.utils.data.SlicedDataLoader(base, split_indices=3, chunk_idx=1, slice_outputs=False)
-    x_part, y_batch = next(iter(sliced))  # x_part has shape (2, 2)
+    base = ft.utils.data.DataLoader(
+        [(np.ones(6), np.zeros(2)) for _ in range(4)],
+        batch_size=2,
+    )
+    sliced = ft.utils.data.SlicedDataLoader(
+        base, split_indices=3, chunk_idx=1, slice_outputs=False
+    )
+    x_part, y_batch = next(
+        iter(sliced)
+    )  # x_part has shape (2, 2)
     ```
 
     Attributes:
@@ -376,7 +392,9 @@ def slice_data(data: Any, split_indices: Union[int, Sequence[int]], chunk_idx: i
     from flowtangent.utils.data import slice_data
 
     x, y = jnp.ones((4, 6)), jnp.zeros((4, 2))
-    x_chunk, targets = slice_data((x, y), split_indices=3, chunk_idx=1)
+    x_chunk, targets = slice_data(
+        (x, y), split_indices=3, chunk_idx=1
+    )
     assert x_chunk.shape == (4, 2)
     assert targets is y
     ```
@@ -440,8 +458,12 @@ class Dataset(Module):
     import pandas as pd
     from flowtangent.utils.data import load_dataset
 
-    ds = load_dataset(pd.DataFrame({"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.3, 0.5]}))
-    ds = ds.add_variable("CL_sq", ds.CL ** 2, quiet=True)
+    ds = load_dataset(
+        pd.DataFrame(
+            {"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.3, 0.5]}
+        )
+    )
+    ds = ds.add_variable("CL_sq", ds.CL**2, quiet=True)
     sub = ds.filter(ds.alpha > 0.0)
     assert len(sub) == 2
     ```
@@ -492,7 +514,9 @@ class Dataset(Module):
 
         ### Usage Example
         ```python
-        ds_scaled = ds.transform_variable(lambda row: {**row, "CL": 2.0 * row["CL"]})
+        ds_scaled = ds.transform_variable(
+            lambda row: {**row, "CL": 2.0 * row["CL"]}
+        )
         ```
 
         Args:
@@ -518,7 +542,9 @@ class Dataset(Module):
         ```python
         import jax.numpy as jnp
 
-        ds_ext = ds.add_variable("log10_Re", jnp.log10(ds.Re), quiet=True)
+        ds_ext = ds.add_variable(
+            "log10_Re", jnp.log10(ds.Re), quiet=True
+        )
         ```
 
         Args:
@@ -717,7 +743,9 @@ class Dataset(Module):
         import pandas as pd
         from flowtangent.utils.data import DataFrameDataset
 
-        dataset = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0]}))
+        dataset = DataFrameDataset(
+            pd.DataFrame({"x": [0.0, 1.0, 2.0]})
+        )
         subset = dataset.filter(jnp.array([2]))
         assert subset.x.shape == (1,)
         ```
@@ -808,7 +836,9 @@ class Dataset(Module):
         import pandas as pd
         from flowtangent.utils.data import DataFrameDataset
 
-        dataset = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0]}))
+        dataset = DataFrameDataset(
+            pd.DataFrame({"x": [0.0, 1.0, 2.0]})
+        )
         assert dataset[-1]["x"] == 2.0
         assert dataset[:2]["x"].shape == (2,)
         ```
@@ -877,10 +907,27 @@ class StreamingDataset(IterableDataset):
     ### Usage Example
     ```python
     import pandas as pd
-    from flowtangent.utils.data import load_dataset, StreamingDataset
+    from flowtangent.utils.data import (
+        load_dataset,
+        StreamingDataset,
+    )
 
-    ds = load_dataset(pd.DataFrame({"x1": [1.0, 2.0, 3.0], "x2": [4.0, 5.0, 6.0], "y": [0.1, 0.2, 0.3]}))
-    stream = StreamingDataset(ds, in_names=["x1", "x2"], out_names=["y"], batch_size=2, shuffle=False)
+    ds = load_dataset(
+        pd.DataFrame(
+            {
+                "x1": [1.0, 2.0, 3.0],
+                "x2": [4.0, 5.0, 6.0],
+                "y": [0.1, 0.2, 0.3],
+            }
+        )
+    )
+    stream = StreamingDataset(
+        ds,
+        in_names=["x1", "x2"],
+        out_names=["y"],
+        batch_size=2,
+        shuffle=False,
+    )
     x_batch, y_batch = next(iter(stream))
     assert x_batch.shape == (2, 2)
     ```
@@ -1294,7 +1341,9 @@ def load_dataset(source: Union[str, Path, Any], *args, **kwargs) -> Dataset:
     import pandas as pd
     import flowtangent as ft
 
-    ds = ft.utils.data.load_dataset(pd.DataFrame({"Mach": [0.2, 0.5], "CL": [0.4, 0.45]}))
+    ds = ft.utils.data.load_dataset(
+        pd.DataFrame({"Mach": [0.2, 0.5], "CL": [0.4, 0.45]})
+    )
     assert "Mach" in ds.full_vars
     ```
 
@@ -1359,7 +1408,12 @@ class MemoryProxy:
     import numpy as np
     from flowtangent.utils.data import MemoryProxy
 
-    proxy = MemoryProxy({"Mach": np.array([0.2, 0.4]), "CL": np.array([0.5, 0.6])})
+    proxy = MemoryProxy(
+        {
+            "Mach": np.array([0.2, 0.4]),
+            "CL": np.array([0.5, 0.6]),
+        }
+    )
     assert proxy.get_row("CL", 1) == 0.6
     ```
 
@@ -2208,7 +2262,9 @@ class DataFrameDataset(Dataset):
     import pandas as pd
     from flowtangent.utils.data import DataFrameDataset
 
-    df = pd.DataFrame({"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.32, 0.54]})
+    df = pd.DataFrame(
+        {"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.32, 0.54]}
+    )
     ds = DataFrameDataset(df)
     assert len(ds) == 3
     ```
@@ -2540,7 +2596,7 @@ class MATDataset(Dataset):
             with h5py.File(file_path, "r") as f:
                 for k in f.keys():
                     if not k.startswith("#"):
-                        data_dict[k] = f[k][...]  #type: ignore
+                        data_dict[k] = f[k][...]  # type: ignore
 
         if not data_dict:
             raise ValueError(f"No valid variables found in MAT file '{file_path}'")
@@ -2723,10 +2779,17 @@ def random_split(data: Dataset, lengths: Sequence[int | float], key: jax.Array):
     ```python
     import jax
     import pandas as pd
-    from flowtangent.utils.data import DataFrameDataset, random_split
+    from flowtangent.utils.data import (
+        DataFrameDataset,
+        random_split,
+    )
 
-    ds = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0, 4.0]}))
-    train_ds, val_ds = random_split(ds, [0.8, 0.2], jax.random.PRNGKey(0))
+    ds = DataFrameDataset(
+        pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0, 4.0]})
+    )
+    train_ds, val_ds = random_split(
+        ds, [0.8, 0.2], jax.random.PRNGKey(0)
+    )
     assert len(train_ds) == 4 and len(val_ds) == 1
     ```
 

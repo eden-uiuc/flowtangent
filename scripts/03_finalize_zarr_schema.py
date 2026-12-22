@@ -10,8 +10,15 @@ import xarray as xr
 
 EXPECTED_COND_VARS = ["flap_angle", "flap_x/c", "Re", "Mach"]
 EXPECTED_POLAR_VARS = [
-    "alpha", "CL", "CD", "CDp", "CM",
-    "Top_Xtr", "Bot_Xtr", "Top_Itr", "Bot_Itr",
+    "alpha",
+    "CL",
+    "CD",
+    "CDp",
+    "CM",
+    "Top_Xtr",
+    "Bot_Xtr",
+    "Top_Itr",
+    "Bot_Itr",
 ]
 
 

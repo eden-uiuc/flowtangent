@@ -34,6 +34,7 @@ from flowtangent.components.airfoils._data import _AF_REGISTRY
 # Helper Functions
 # ======================================================================================================================
 
+
 def load_release_bundle(data_dir: Path) -> dict:
     """Loads spectral basis, OOD holdouts, split manifest, and raw Zarr dataset."""
     pca_path = data_dir / "pca_basis.safetensors"
@@ -68,6 +69,7 @@ def load_release_bundle(data_dir: Path) -> dict:
         "zarr_path": zarr_path,
     }
 
+
 def build_clean_tabular_dataset(zarr_path: Path, pca: dict, core_names: list[str], name_func=Callable):
     """Applies the 3-gate hygiene protocol and attaches 16-mode un-whitened PCA coordinates."""
     muiuc_raw = ft.utils.data.XArrayDataset(source=str(zarr_path)).to_tabular(["run", "alpha"])
@@ -89,7 +91,9 @@ def build_clean_tabular_dataset(zarr_path: Path, pca: dict, core_names: list[str
     # Map each record's foil_name to its 16-mode un-whitened Z_muiuc row
     name_to_idx = {name: i for i, name in enumerate(core_names)}
     foil_strings = np.asarray(muiuc.foil_name)
-    row_indices = np.fromiter((name_to_idx[str(s).strip()] for s in foil_strings), dtype=np.int32, count=len(foil_strings))
+    row_indices = np.fromiter(
+        (name_to_idx[str(s).strip()] for s in foil_strings), dtype=np.int32, count=len(foil_strings)
+    )
     z_coords = pca["Z_muiuc"][row_indices]  # (N_clean, 16)
 
     for m in range(z_coords.shape[1]):
@@ -111,13 +115,17 @@ def build_clean_tabular_dataset(zarr_path: Path, pca: dict, core_names: list[str
 
     geofold = ft.models.manifolds.LinearPCA(input_dim=256, latent_dim=16, whiten=False).fit(jnp.asarray(pca["Y_muiuc"]))
     machfold = ft.models.manifolds.ScalingManifold(method="normalize", mean=muiuc.Mach.mean(), std=muiuc.Mach.std())
-    refold = ft.models.manifolds.ScalingManifold(method="normalize", mean=muiuc.log10_Re.mean(), std=muiuc.log10_Re.std())
+    refold = ft.models.manifolds.ScalingManifold(
+        method="normalize", mean=muiuc.log10_Re.mean(), std=muiuc.log10_Re.std()
+    )
     hingefold = ft.models.manifolds.ScalingManifold(
         method="normalize",
         mean=getattr(muiuc, "flap_x/c").mean(),
         std=getattr(muiuc, "flap_x/c").std(),
     )
-    deltafold = ft.models.manifolds.ScalingManifold(method="normalize", mean=muiuc.flap_angle.mean(), std=muiuc.flap_angle.std())
+    deltafold = ft.models.manifolds.ScalingManifold(
+        method="normalize", mean=muiuc.flap_angle.mean(), std=muiuc.flap_angle.std()
+    )
     alphafold = ft.models.manifolds.ScalingManifold(method="normalize", mean=muiuc.alpha.mean(), std=muiuc.alpha.std())
 
     mfold = geofold + machfold + refold + hingefold + deltafold + alphafold
@@ -130,7 +138,9 @@ def build_clean_tabular_dataset(zarr_path: Path, pca: dict, core_names: list[str
     DL, _ = d_space.get_dataloaders(batch_size=4096)
     ZDL = ft.utils.data.LatentDataLoader(DL, manifold=mfold)
 
-    Z_chunks, Y_chunks = zip(*[(np.asarray(xb), np.asarray(yb)) for xb, yb in tqdm(ZDL, desc="Loading Manifold Projections")])
+    Z_chunks, Y_chunks = zip(
+        *[(np.asarray(xb), np.asarray(yb)) for xb, yb in tqdm(ZDL, desc="Loading Manifold Projections")]
+    )
     Z_raw = np.vstack(Z_chunks)
     Z_all = Z_raw[:, 1, :] if Z_raw.ndim == 3 else Z_raw
     Y_raw = np.vstack(Y_chunks)
@@ -138,9 +148,11 @@ def build_clean_tabular_dataset(zarr_path: Path, pca: dict, core_names: list[str
 
     return muiuc_raw, muiuc, Z_all, Y_all
 
+
 # ======================================================================================================================
 # FIGURE 1
 # ======================================================================================================================
+
 
 def _deflect_plain_flap(
     x_cos: np.ndarray,
@@ -171,6 +183,7 @@ def _deflect_plain_flap(
     xu_d, yu_d = _rot_branch(x_cos, y_up)
     xl_d, yl_d = _rot_branch(x_cos, y_lo)
     return xu_d, yu_d, xl_d, yl_d, (hinge_xc, y_hinge)
+
 
 def plot_figure1_basis_and_flap(
     Y_muiuc: np.ndarray,
@@ -203,10 +216,7 @@ def plot_figure1_basis_and_flap(
     var_pct = 100.0 * eig_var / np.sum(eig_var)
     cum_var_pct = np.cumsum(var_pct)
 
-    mode_titles = [
-        f"Mode {i + 1} ({var_pct[i]:.1f}% var, σ<sub>{i + 1}</sub>={mode_std[i]:.3f})"
-        for i in range(6)
-    ]
+    mode_titles = [f"Mode {i + 1} ({var_pct[i]:.1f}% var, σ<sub>{i + 1}</sub>={mode_std[i]:.3f})" for i in range(6)]
     row3_titles = [
         "Flap Deflection Sweep (x<sub>h</sub>/c = 0.75)",
         "Flap Hinge Station Sweep (δ<sub>f</sub> = +12°)",
@@ -443,9 +453,11 @@ def plot_figure1_basis_and_flap(
 
     return fig
 
+
 # ======================================================================================================================
 # FIGURE 2
 # ======================================================================================================================
+
 
 @dataclass
 class SpaceFillingAudit:
@@ -461,6 +473,7 @@ class SpaceFillingAudit:
     high_mode_roughness_frac: float
     log10_box_fill_ratio: float
     metric_distortion_cv: float
+
 
 def validate_library():
     """
@@ -501,6 +514,7 @@ def validate_library():
     print(f"Found {len(inspection_queue)} invalid airfoils.")
 
     return valid_airfoils
+
 
 def fit_cst_weights(
     x_cos: np.ndarray,
@@ -549,6 +563,7 @@ def fit_cst_weights(
     weights = np.hstack([w_up, w_lo])
     te_terms = np.hstack([te_up, te_lo])
     return weights, B, te_terms
+
 
 def sample_cst(
     seed_cst_weights: np.ndarray,
@@ -604,6 +619,7 @@ def sample_cst(
 
     valid_yield = n_samples / max(n_attempted, 1)
     return np.asarray(y_list), np.asarray(w_list), valid_yield
+
 
 def evaluate_space_filling(
     name: str,
@@ -678,6 +694,7 @@ def evaluate_space_filling(
         metric_distortion_cv=distortion_cv,
     )
 
+
 def compute_pca_recon_rmse(X_eval: np.ndarray, X_basis_train: np.ndarray, k_pca: int) -> np.ndarray:
     """Projects `X_eval` onto the top `k_pca` un-whitened modes of `X_basis_train` and returns surface RMSE (y/c)."""
     mu = np.mean(X_basis_train, axis=0, keepdims=True)
@@ -688,6 +705,7 @@ def compute_pca_recon_rmse(X_eval: np.ndarray, X_basis_train: np.ndarray, k_pca:
     Xc_eval = X_eval - mu
     X_hat = mu + (Xc_eval @ V_k) @ V_k.T
     return np.sqrt(np.mean((X_eval - X_hat) ** 2, axis=1))
+
 
 def run_pruning_and_audits(
     valid_airfoils_dict: dict[str, Any],
@@ -769,7 +787,11 @@ def run_pruning_and_audits(
         retained_names = set(pruned_dict.keys())
 
     X_pruned_out = np.stack(
-        [np.asarray(vec, dtype=np.float64).ravel() for k_name, vec in valid_airfoils_dict.items() if k_name not in retained_names],
+        [
+            np.asarray(vec, dtype=np.float64).ravel()
+            for k_name, vec in valid_airfoils_dict.items()
+            if k_name not in retained_names
+        ],
         axis=0,
     )
 
@@ -787,13 +809,14 @@ def run_pruning_and_audits(
     )
     print(f"CST matched sample (N={n_target}): non-intersecting yield = {cst_valid_yield:.1%}")
 
-
     # Evaluate all 3 representations on equal footing (using native CST coords for CST box-fill/distortion!)
     raw_w, _, _ = fit_cst_weights(x_cos, X_raw, n_weights_per_side=n_cst_per_side)
-    X_raw_cst_recon = np.hstack([
-        (raw_w[:, :n_cst_per_side] @ B_mat.T) + x_cos[None, :] * seed_te[:, 0:1],
-        (raw_w[:, n_cst_per_side:] @ B_mat.T) + x_cos[None, :] * seed_te[:, 1:2],
-    ])
+    X_raw_cst_recon = np.hstack(
+        [
+            (raw_w[:, :n_cst_per_side] @ B_mat.T) + x_cos[None, :] * seed_te[:, 0:1],
+            (raw_w[:, n_cst_per_side:] @ B_mat.T) + x_cos[None, :] * seed_te[:, 1:2],
+        ]
+    )
     audits = {
         "Raw UIUC": evaluate_space_filling("Raw UIUC", X_raw, native_coords=None, k=k_pca),
         "CST": evaluate_space_filling("CST", X_nf_cst, native_coords=W_nf_cst, k=k_pca),
@@ -809,6 +832,7 @@ def run_pruning_and_audits(
         "nf_cst_w": W_nf_cst,
     }
     return history, audits, datasets
+
 
 def plot_figure2_space_filling(
     history: dict[str, list[float]],
@@ -826,9 +850,9 @@ def plot_figure2_space_filling(
       d: Pairwise parameter-to-surface metric isometry scatter (||Δp||_2 vs ||Δx||_2)
     """
     colors = {
-        "Raw UIUC": "#7F7F7F",         # Neutral slate grey
-        "CST": "#D55E00",              # Vermilion
-        "Pruned mUIUC": "#0072B2",     # Deep blue
+        "Raw UIUC": "#7F7F7F",  # Neutral slate grey
+        "CST": "#D55E00",  # Vermilion
+        "Pruned mUIUC": "#0072B2",  # Deep blue
         "Pruned Outliers": "#CC79A7",  # Okabe-Ito reddish purple (distinct for held-out pruned shapes!)
     }
     dashes = {"Raw UIUC": "dot", "CST": "dash", "Pruned mUIUC": "solid"}
@@ -996,11 +1020,7 @@ def plot_figure2_space_filling(
         y=0.96,
         xref="x2",
         yref="y2",
-        text=(
-            f"Outlier tails:<br>"
-            f"UIUC σ<sub>max</sub> = {raw_max:.1f}<br>"
-            f"CST σ<sub>max</sub> = {cst_max:.1f}"
-        ),
+        text=(f"Outlier tails:<br>UIUC σ<sub>max</sub> = {raw_max:.1f}<br>CST σ<sub>max</sub> = {cst_max:.1f}"),
         showarrow=True,
         arrowhead=2,
         ax=-52,
@@ -1189,13 +1209,16 @@ def plot_figure2_space_filling(
 
     return fig
 
+
 # ======================================================================================================================
 # FIGURE 3
 # ======================================================================================================================
 
+
 def _tex_int(val: int) -> str:
     """Formats an integer with LaTeX-safe `{,}` thousand separators for text or math mode."""
     return f"{int(val):,}".replace(",", "{,}")
+
 
 def write_hygiene_macros(
     macros_out: str | Path | None,
@@ -1241,6 +1264,7 @@ def write_hygiene_macros(
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"  Saved LaTeX hygiene macros -> {out_path}")
 
+
 def plot_figure3_from_muiuc_raw(
     muiuc_raw,
     n_alphas: int = 42,
@@ -1258,11 +1282,13 @@ def plot_figure3_from_muiuc_raw(
       d: Polar survival (%) vs. α (overall curve with 0.25° stall markers + Mach-regime stratification)
     """
     if alphas_schedule is None:
-        alphas_schedule = np.concatenate([
-            np.arange(0.0, 8.0, 1.0),
-            np.arange(8.0, 15.25, 0.25),
-            np.arange(-1.0, -6.0, -1.0),
-        ])
+        alphas_schedule = np.concatenate(
+            [
+                np.arange(0.0, 8.0, 1.0),
+                np.arange(8.0, 15.25, 0.25),
+                np.arange(-1.0, -6.0, -1.0),
+            ]
+        )
     alphas_schedule = np.asarray(alphas_schedule, dtype=np.float64)
     if len(alphas_schedule) != n_alphas:
         raise ValueError(f"Expected alphas_schedule of length {n_alphas}, got {len(alphas_schedule)}.")
@@ -1309,12 +1335,7 @@ def plot_figure3_from_muiuc_raw(
     cm_sub = cm_2d[valid_run][:, sort_a]
 
     conv_mat = (
-        ~np.isnan(a_sub)
-        & ~np.isnan(cd_sub)
-        & ~np.isnan(cm_sub)
-        & (cd_sub >= 1e-3)
-        & (cd_sub <= 1.0)
-        & (cm_sub <= 1.0)
+        ~np.isnan(a_sub) & ~np.isnan(cd_sub) & ~np.isnan(cm_sub) & (cd_sub >= 1e-3) & (cd_sub <= 1.0) & (cm_sub <= 1.0)
     )
 
     # Per-polar completion percentage across the 42 alpha steps
@@ -1376,24 +1397,36 @@ def plot_figure3_from_muiuc_raw(
     sobol_panels = [
         # (row, col, x_arr, y_arr, x_title, y_title, x_range, y_range, show_scale)
         (
-            1, 1,
-            log_re_run[sub], mach_run[sub],
-            "log<sub>10</sub>(<i>Re</i>)", "Mach Number <i>Ma</i>",
-            [4.62, 6.56], [-0.025, 0.625],
+            1,
+            1,
+            log_re_run[sub],
+            mach_run[sub],
+            "log<sub>10</sub>(<i>Re</i>)",
+            "Mach Number <i>Ma</i>",
+            [4.62, 6.56],
+            [-0.025, 0.625],
             False,
         ),
         (
-            1, 2,
-            mach_run[sub], flap_run[sub],
-            "Mach Number <i>Ma</i>", "Flap Deflection δ<sub>f</sub> (deg)",
-            [-0.025, 0.625], [-10.9, 15.9],
+            1,
+            2,
+            mach_run[sub],
+            flap_run[sub],
+            "Mach Number <i>Ma</i>",
+            "Flap Deflection δ<sub>f</sub> (deg)",
+            [-0.025, 0.625],
+            [-10.9, 15.9],
             True,
         ),
         (
-            2, 1,
-            log_re_run[sub], flap_run[sub],
-            "log<sub>10</sub>(<i>Re</i>)", "Flap Deflection δ<sub>f</sub> (deg)",
-            [4.62, 6.56], [-10.9, 15.9],
+            2,
+            1,
+            log_re_run[sub],
+            flap_run[sub],
+            "log<sub>10</sub>(<i>Re</i>)",
+            "Flap Deflection δ<sub>f</sub> (deg)",
+            [4.62, 6.56],
+            [-10.9, 15.9],
             False,
         ),
     ]
@@ -1499,14 +1532,18 @@ def plot_figure3_from_muiuc_raw(
 
     return fig
 
+
 # ======================================================================================================================
 # FIGURE 5
 # ======================================================================================================================
 
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Reproduce all mUIUC-4D Technical Validation figures and tables.")
     parser.add_argument("--data-dir", type=Path, required=True, help="Directory containing the 4 Zenodo artifacts")
-    parser.add_argument("--out-dir", type=Path, default=Path("validation_outputs"), help="Output directory for PDFs & TeX")
+    parser.add_argument(
+        "--out-dir", type=Path, default=Path("validation_outputs"), help="Output directory for PDFs & TeX"
+    )
     parser.add_argument(
         "--only",
         default="all",
@@ -1614,7 +1651,6 @@ def main() -> None:
             f"(median={np.median(group_counts):.0f} pts, max={np.max(group_counts)} pts/polar)."
         )
 
-
         comp_report = ft.models.diagnostics.compute_manifold_complexity(
             Z=jnp.asarray(Z_all),
             targets=targets_dict,
@@ -1643,7 +1679,9 @@ def main() -> None:
             max_samples=8192,
         )
 
-        cliff_fig = ft.plots.diagnostics.cliff_regime_summary(cliff_report, targets=("CL", "log10_CD", "CM"), feature_names=FEAT_NAMES)
+        cliff_fig = ft.plots.diagnostics.cliff_regime_summary(
+            cliff_report, targets=("CL", "log10_CD", "CM"), feature_names=FEAT_NAMES
+        )
         cliff_fig.write_image(args.out_dir / "fig5_cliff_summary.pdf", format="pdf")
 
         def _tex_escape(text: str) -> str:
@@ -1673,7 +1711,9 @@ def main() -> None:
                 valid_g = gamma[np.isfinite(gamma)]
                 nugget = float(valid_g[0]) if len(valid_g) else float("nan")
                 sill = float(np.nanpercentile(valid_g, 90.0)) if len(valid_g) else float("nan")
-                nug_sill_pct = 100.0 * nugget / max(sill, 1e-15) if np.isfinite(nugget) and np.isfinite(sill) else float("nan")
+                nug_sill_pct = (
+                    100.0 * nugget / max(sill, 1e-15) if np.isfinite(nugget) and np.isfinite(sill) else float("nan")
+                )
 
                 lip95 = float(comp_report.lipschitz_p95[t_name])
                 r2_05 = float(comp_report.local_r2_p05[t_name]) if comp_report.local_r2_p05 else float("nan")
@@ -1687,7 +1727,9 @@ def main() -> None:
                 odd_even_cell = f"{_fmt_float(c2.odd_even_mae, '.4f')} ({_fmt_float(c2.odd_even_p50, '.4f')})"
                 if t_name == "log10_CD" and np.isfinite(c2.odd_even_p50) and np.isfinite(med_cd_cts):
                     cts_est = med_cd_cts * ln10 * float(c2.odd_even_p50)
-                    odd_even_cell += f" \\newline {{\\footnotesize $\\approx {cts_est:.1f}$ cts @ {med_cd_cts:.1f} cts}}"
+                    odd_even_cell += (
+                        f" \\newline {{\\footnotesize $\\approx {cts_est:.1f}$ cts @ {med_cd_cts:.1f} cts}}"
+                    )
 
                 cliff_cell = (
                     f"col={_fmt_float(geom.collinearity, '.2f')}, "
@@ -1700,8 +1742,8 @@ def main() -> None:
                         [
                             f"\\texttt{{{_tex_escape(t_name)}}}",
                             f"{_fmt_float(nug_sill_pct, '.2f')}\\%",
-                            _fmt_float(lip95, '.2f'),
-                            _fmt_float(r2_05, '.3f'),
+                            _fmt_float(lip95, ".2f"),
+                            _fmt_float(r2_05, ".3f"),
                             f"{_fmt_float(aniso, '.2f')}$\\times$",
                             odd_even_cell,
                             cliff_cell,

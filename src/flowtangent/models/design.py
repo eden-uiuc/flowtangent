@@ -200,7 +200,12 @@ class Parameter(Module):
         import jax.numpy as jnp
         import flowtangent as ft
 
-        p = ft.Parameter(name="CM", is_output=True, max_std=0.02, trust_fn="wall_trust")
+        p = ft.Parameter(
+            name="CM",
+            is_output=True,
+            max_std=0.02,
+            trust_fn="wall_trust",
+        )
         log_w = p.evaluate_log_trust(jnp.array([1e-4]))
         ```
 
@@ -467,8 +472,14 @@ class Requirement(Parameter):
             extract_func=lambda d: d["CL"] / d["CD"],
         )
         out = ld_req.evaluate(
-            vals_dict={"CL": jnp.array(0.8), "CD": jnp.array(0.015)},
-            vars_dict={"CL": jnp.array(1e-4), "CD": jnp.array(1e-7)},
+            vals_dict={
+                "CL": jnp.array(0.8),
+                "CD": jnp.array(0.015),
+            },
+            vars_dict={
+                "CL": jnp.array(1e-4),
+                "CD": jnp.array(1e-7),
+            },
         )
         ```
 
@@ -1026,7 +1037,7 @@ class DesignSpace(Module):
 
         if test_split is not None:
             test_ds = StreamingDataset(
-                dataset=test_data,  #type: ignore
+                dataset=test_data,  # type: ignore
                 in_names=in_names,
                 out_names=out_names,
                 batch_size=batch_size,
@@ -1545,15 +1556,13 @@ class DesignSpace(Module):
 
         if surrogate_epochs > 0:
             z_train_dl = LatentDataLoader(train_dl, new_manifold)
-            if test_split > 0.0 and test_dl is not None:  #type: ignore
+            if test_split > 0.0 and test_dl is not None:  # type: ignore
                 z_test_dl = LatentDataLoader(test_dl, new_manifold)
                 new_surrogate = self.surrogate.fit(
                     z_train_dl, test_data=z_test_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn
                 )
             else:
-                new_surrogate = self.surrogate.fit(
-                    z_train_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn
-                )
+                new_surrogate = self.surrogate.fit(z_train_dl, epochs=surrogate_epochs, stop_fn=surrogate_stop_fn)
         else:
             new_surrogate = self.surrogate
 
@@ -2346,7 +2355,7 @@ class ActiveSpace(DesignSpace):
         steps_per_chain = max(1, (num_samples + num_chains - 1) // num_chains)
 
         adapt = blackjax.window_adaptation(blackjax.nuts, _target_logprob_u)
-        (_, tuned_params), _ = adapt.run(warmup_key, top_u_seeds[0], num_steps=num_warmup)  #type: ignore
+        (_, tuned_params), _ = adapt.run(warmup_key, top_u_seeds[0], num_steps=num_warmup)  # type: ignore
         nuts_step = blackjax.nuts(_target_logprob_u, **tuned_params).step
         init_states = jax.vmap(lambda u_init: blackjax.nuts.init(u_init, _target_logprob_u))(top_u_seeds)
 

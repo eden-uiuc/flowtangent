@@ -73,9 +73,7 @@ def export_geometry_artifacts(
 
     # 3. Centered SVD (or verify caller-supplied sign-locked basis)
     mean_contour = (
-        np.asarray(mean_override, dtype=np.float64)
-        if mean_override is not None
-        else np.mean(y_muiuc64, axis=0)
+        np.asarray(mean_override, dtype=np.float64) if mean_override is not None else np.mean(y_muiuc64, axis=0)
     )
     y_centered = y_muiuc64 - mean_contour[None, :]
     u_full, s_full, vt_full = np.linalg.svd(y_centered, full_matrices=False)
@@ -89,11 +87,11 @@ def export_geometry_artifacts(
         u_k = z_muiuc / s_k[None, :]
     else:
         v_k = vt_full[:k_modes, :].T  # (256, 16)
-        s_k = s_full[:k_modes]        # (16,)
+        s_k = s_full[:k_modes]  # (16,)
         u_k = u_full[:, :k_modes]
         z_muiuc = u_k * s_k[None, :]  # (1400, 16) un-whitened coordinates
 
-    var_ratio_k = float(np.sum(s_k ** 2) / np.sum(s_full ** 2))
+    var_ratio_k = float(np.sum(s_k**2) / np.sum(s_full**2))
     sigma_max = _compute_max_mahalanobis_nn_void(u_k)
     rmse_core = float(np.sqrt(np.mean((y_centered - (z_muiuc @ v_k.T)) ** 2)))
 

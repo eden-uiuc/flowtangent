@@ -110,7 +110,9 @@ class Airfoil(Component):
 
         ### Usage Example
         ```python
-        x, y_up, y_lo = ft.Airfoil._naca_4_math(0.02, 0.4, 0.12, n_points=128)
+        x, y_up, y_lo = ft.Airfoil._naca_4_math(
+            0.02, 0.4, 0.12, n_points=128
+        )
         ```
 
         Args:
@@ -154,7 +156,9 @@ class Airfoil(Component):
 
         ### Usage Example
         ```python
-        x, y_up, y_lo = ft.Airfoil._naca_5_math(0.3, 3, 0, 0.12, n_points=128)
+        x, y_up, y_lo = ft.Airfoil._naca_5_math(
+            0.3, 3, 0, 0.12, n_points=128
+        )
         ```
 
         Args:
@@ -426,7 +430,9 @@ class Airfoil(Component):
 
         ### Usage Example
         ```python
-        foil = ft.Airfoil.from_file("uiuc_airfoils/e387.dat", n_pts=128)
+        foil = ft.Airfoil.from_file(
+            "uiuc_airfoils/e387.dat", n_pts=128
+        )
         ```
 
         Args:
