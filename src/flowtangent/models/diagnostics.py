@@ -257,9 +257,7 @@ class OutputCalibration:
 
     ### Usage Example
     ```python
-    cal = OutputCalibration(
-        mae=0.01, rmse=0.02, nrmse=0.05, r2=0.99
-    )
+    cal = OutputCalibration(mae=0.01, rmse=0.02, nrmse=0.05, r2=0.99)
     ```
 
     Attributes:
@@ -364,9 +362,7 @@ class SlicingReport:
     report = SlicingReport(
         target_names=["CL"],
         slices={},
-        calibration=CalibrationReport(
-            outputs={}, backend="pce"
-        ),
+        calibration=CalibrationReport(outputs={}, backend="pce"),
     )
     ```
 
@@ -819,9 +815,7 @@ def find_top_cliffs(
 
     Z = jnp.array([[0.0, 0.0], [0.1, 0.0], [1.0, 0.0]])
     y = jnp.array([0.0, 5.0, 5.1])
-    report = ft.find_top_cliffs(
-        Z, {"CL": y}, top_n=1, cliff_pool_size=2
-    )
+    report = ft.find_top_cliffs(Z, {"CL": y}, top_n=1, cliff_pool_size=2)
     ```
 
     Args:
@@ -964,9 +958,7 @@ def evaluate_calibration(
 
     y_true = jnp.array([[1.0], [2.0], [3.0]])
     y_pred = jnp.array([[1.1], [1.9], [3.1]])
-    report = ft.evaluate_calibration(
-        y_pred, y_true, target_names=["CL"]
-    )
+    report = ft.evaluate_calibration(y_pred, y_true, target_names=["CL"])
     ```
 
     Args:
@@ -1124,9 +1116,7 @@ def evaluate_sliced_errors(
 
     x = jnp.linspace(0.0, 1.0, 20)[:, None]
     y = x.copy()
-    report = ft.evaluate_sliced_errors(
-        y, x, y, target_names=["CL"], n_bins=4
-    )
+    report = ft.evaluate_sliced_errors(y, x, y, target_names=["CL"], n_bins=4)
     ```
 
     Args:

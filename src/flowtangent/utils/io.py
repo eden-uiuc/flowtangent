@@ -361,8 +361,7 @@ def serialize_node(
 
 def _resolve_registered_class(cls_name: str, module_hint: Optional[str] = None) -> type:
     """
-    Resolves `cls_name` from `FLOWTANGENT_REGISTRY`, lazily importing matching exports
-    from `flowtangent`'s `_LAZY_EXPORTS` hierarchy on demand if not yet loaded.
+    Resolves `cls_name` from `FLOWTANGENT_REGISTRY`, lazily importing matching exports from `flowtangent`'s `_LAZY_EXPORTS` hierarchy on demand if not yet loaded.
     """
     # 0. Fast path: already imported and registered
     cls = FLOWTANGENT_REGISTRY.get(cls_name)

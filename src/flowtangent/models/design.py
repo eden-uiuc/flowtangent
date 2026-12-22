@@ -134,7 +134,7 @@ class Parameter(Module):
             return jnp.empty(0)
 
     def _effective_trust_kwargs(self) -> dict[str, Any]:
-        """Build resolved keyword parameters for ``trust_fn`` from ``max_std`` and ``trust_kwargs``.
+        r"""Build resolved keyword parameters for ``trust_fn`` from ``max_std`` and ``trust_kwargs``.
 
         Converts ``max_std`` into variance scale $v_{\\max} = \\sigma_{\\max}^2$, sets default
         ``max_variance``, ``threshold``, and decay rate ``k = 1 / v_max`` (for exponential/inverse
@@ -414,7 +414,7 @@ class Requirement(Parameter):
         return self.penalty_fn == "infinite_penalty" or self.penalty_fn is getattr(opt_funcs, "infinite_penalty", None)
 
     def _effective_bounds(self, dtype) -> tuple[jax.Array, jax.Array]:
-        """Construct tolerance-expanded ``(lower, upper)`` bound arrays cast to ``dtype``.
+        r"""Construct tolerance-expanded ``(lower, upper)`` bound arrays cast to ``dtype``.
 
         Args:
             dtype (Any): Target JAX floating-point dtype for the returned bound arrays.
@@ -661,7 +661,7 @@ class LatentBijector(Module):
 
     @property
     def free_dim(self) -> int:
-        """Return the number of unconstrained solver degrees of freedom $D_{\\mathrm{free}}$.
+        r"""Return the number of unconstrained solver degrees of freedom $D_{\\mathrm{free}}$.
 
         Returns:
             int: Cardinality ``len(self.free_indices)``.
@@ -731,7 +731,7 @@ class LatentBijector(Module):
         return x
 
     def inverse(self, x: jax.Array, eps: float = 1e-6) -> jax.Array:
-        """Map a feasible latent vector ``x`` back into unconstrained solver coordinates ``u``.
+        r"""Map a feasible latent vector ``x`` back into unconstrained solver coordinates ``u``.
 
         Applies clipped logit and overflow-safe inverse-softplus transforms so boundary-adjacent
         initial guesses map to finite solver coordinates without ``±inf`` singularities.
@@ -1129,7 +1129,7 @@ class DesignSpace(Module):
         populates ``RequirementEvaluation.derivatives`` via ``jax.jacrev`` with respect to ``x``.
 
         Args:
-            x (jax.Array): Latent coordinate vector, 1D array of shape ``(latent_dim,)``.
+            z (jax.Array): Latent coordinate vector, 1D array of shape ``(latent_dim,)``.
             compute_derivatives (bool): Populate exact reverse-mode residual Jacobians with
                 respect to ``x`` when ``True``. Defaults to ``False``.
 
@@ -1188,7 +1188,7 @@ class DesignSpace(Module):
                 Defaults to ``"latent"``.
             sampler (Optional[Any]): Optional sampler forwarded to :meth:`get_dataloaders`;
                 defaults to ``RandomSampler(self.dataset)`` when ``None``.
-            target_requirements (Optional[list[str]]): Subset of requirement names that must
+            extra_requirements (Optional[list[str]]): Subset of requirement names that must
                 be satisfied; checks all ``self.requirements`` when ``None``.
             batch_size (int): Batch size used while streaming candidate samples. Defaults to ``256``.
 
@@ -1199,7 +1199,7 @@ class DesignSpace(Module):
             ValueError: If ``domain`` is not ``"latent"`` or ``"primal"``, or if zero feasible
                 points are found across the dataset.
         """
-        req_names = extra_requirements or [r.name for r in self.requirements]
+        req_names = tuple(extra_requirements) + tuple([r.name for r in self.requirements])
 
         if sampler is None:
             # Default to scanning the dataset in random order
@@ -1834,7 +1834,7 @@ class ActiveSpace(DesignSpace):
         r"""Evaluate an epistemic trust weight over the surrogate's predictive variances at ``x``.
 
         Args:
-            x\z (Optional[jax.Array]): Latent coordinate vector or batch; uses live parameter
+            z (Optional[jax.Array]): Latent coordinate vector or batch; uses live parameter
                 defaults when ``None``. Defaults to ``None``.
             method (str): Registered trust kernel name in ``opt_funcs``.
                 Defaults to ``"exponential_trust"``.
@@ -1861,7 +1861,7 @@ class ActiveSpace(DesignSpace):
         deterministic ``residual`` and probabilistic ``log_likelihood`` fields simultaneously.
 
         Args:
-            x (jax.Array): Latent coordinate vector, 1D array of shape ``(latent_dim,)``.
+            z (jax.Array): Latent coordinate vector, 1D array of shape ``(latent_dim,)``.
             compute_derivatives (bool): Populate ``derivatives`` and ``derivatives_ll`` on each
                 returned :class:`RequirementEvaluation` via ``jax.jacrev`` when ``True``.
                 Defaults to ``False``.

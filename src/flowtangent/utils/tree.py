@@ -785,9 +785,7 @@ def apply_tree_delta(base_tree: Any, delta_indices: list[int], delta_leaves: lis
     import jax.numpy as jnp
     from flowtangent.utils import apply_tree_delta
 
-    updated = apply_tree_delta(
-        {"x": jnp.zeros(2)}, [0], [jnp.ones(2)]
-    )
+    updated = apply_tree_delta({"x": jnp.zeros(2)}, [0], [jnp.ones(2)])
     assert updated["x"].shape == (2,)
     ```
 
@@ -952,9 +950,7 @@ def scan_for_invalid_JAX_types(pytree: Any, name: Optional[str] = None) -> None:
     import jax.numpy as jnp
     from flowtangent.utils import scan_for_invalid_JAX_types
 
-    scan_for_invalid_JAX_types(
-        {"x": jnp.ones(2), "label": "example"}
-    )
+    scan_for_invalid_JAX_types({"x": jnp.ones(2), "label": "example"})
     ```
 
     Args:

@@ -59,8 +59,7 @@ __all__ = [
 @io.outputs("system.reference_geometry", "system.analysis_data")
 def initialize_VORJAX_data(state: State, system: Aircraft, settings: Settings):
     """
-    Parses the vehicle geometry to find the primary reference parameters
-    and packs them into JAX arrays for the VLM solver.
+    Parses the vehicle geometry to find the primary reference parameters and packs them into JAX arrays for the VLM solver.
     """
     if "VORJAX" not in settings.analysis.aerodynamics.__class__.__name__:
         raise ValueError(
@@ -135,6 +134,7 @@ def initialize_VORJAX_data(state: State, system: Aircraft, settings: Settings):
 class LatticeData(Module):
     """
     A globally unstructured VLM mesh.
+
     N = total number of panels across the entire aircraft.
     """
 
@@ -346,7 +346,6 @@ def mirror_lattice(lat: LatticeData) -> LatticeData:
 def merge_lattices(lat_list: list[LatticeData]) -> LatticeData:
     """
     Merges a list of flattened VortexDistributions into a single global unstructured mesh.
-    Highly optimized for JAX by using single-pass concatenations.
     """
     if not lat_list:
         raise ValueError("Cannot merge an empty list of VortexDistributions.")
@@ -494,8 +493,7 @@ def validate_airfoil_resolutions(wing):
 
 def find_intervals(wing: Wing) -> tuple[jax.Array, jax.Array]:
     """
-    Finds every unique spanwise slicing plane (from segments and control surfaces)
-    and builds non-overlapping spanwise intervals.
+    Finds every unique spanwise slicing plane (from segments and control surfaces) and builds non-overlapping spanwise intervals.
     """
     # 1. Collect all raw span fractions where a break occurs
 
@@ -718,6 +716,7 @@ def calculate_macro_properties(wing, eta_vertices: jax.Array, semispan: float) -
 def morph_to_3d_mesh(xi_grid, strip_X_LE, strip_Y, strip_Z_LE, strip_c, strip_twist):
     """
     Morphs the non-dimensional topological grid into a 3D VLM panel mesh.
+
     Returns an array of shape (n_sw, n_cw, 4, 3) containing the 4 corner vertices of every panel.
     """
     # 1. Extract Left (L) and Right (R) macroscopic boundaries for each strip
@@ -1135,6 +1134,7 @@ def check_freestream(state: State, system: Aircraft, settings: Settings):
 def compute_boundary_conditions(state: State, system: Aircraft, settings: Settings):
     """
     Computes the Neumann boundary condition (RHS) for the VLM.
+
     RHS = (V_freestream + V_rotation + V_wake) @ n.
     """
     vlm_settings: VORJAXSettings = settings.analysis.aerodynamics  # type: ignore
@@ -1265,6 +1265,7 @@ def subsonic_induction(z, x1_sq, r_o1, x2_sq, r_o2, x_ty, t, B_sq, z_sq, tol_sq,
 def supersonic_in_plane(r1, r2, y1, y2, tol, x_ty, C_pi):
     """
     Pure JAX translation of the in-plane supersonic induction.
+
     Evaluates downwash analytically when the collocation point sits exactly
     in the Z=0 plane of the vortex (where RTV -> 0).
     """
@@ -1402,6 +1403,7 @@ def supersonic_induction(
 def compute_C_ij(lat, Mach):
     """
     Computes the Aerodynamic Influence Coefficient matrix C_ij.
+
     Output Shape: (n_time, N, N, 3).
     """
     # Unpack Vortex Distribution Data ----------------------------------------------------------------------------------
@@ -1693,6 +1695,7 @@ def apply_aerodynamic_forces(state: State, system: Aircraft, settings: Settings)
 def compute_pressure_coefficients(lat, v_total, Gamma, v_inf):
     """
     Computes the differential pressure coefficient (Delta C_P) for all panels.
+
     Input shapes: v_total (n_time, N, 3), GAMMA (n_time, N).
     """
     # Local Velocity Components (normalized by V_inf) ------------------------------------------------------------------

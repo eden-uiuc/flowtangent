@@ -1437,9 +1437,7 @@ class MAPSGPR(Surrogate):
             RBFKernel(1),
             num_inducing=2,
         )
-        fitted = model.fit(
-            (jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1
-        )
+        fitted = model.fit((jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1)
         ```
 
         Args:
@@ -1542,12 +1540,8 @@ class MLPSurrogate(Surrogate):
         import jax.numpy as jnp
         from flowtangent.models.surrogates import MLPSurrogate
 
-        model = MLPSurrogate(
-            jax.random.PRNGKey(0), 1, 1, width=4, depth=1
-        )
-        fitted = model.fit(
-            (jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1
-        )
+        model = MLPSurrogate(jax.random.PRNGKey(0), 1, 1, width=4, depth=1)
+        fitted = model.fit((jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1)
         ```
 
         Args:
@@ -1643,12 +1637,8 @@ class TransformerSurrogate(Surrogate):
             TransformerSurrogate,
         )
 
-        model = TransformerSurrogate(
-            jax.random.PRNGKey(0), 1, 1, 1, hidden_size=4
-        )
-        fitted = model.fit(
-            (jnp.zeros((2, 2)), jnp.ones((2, 1))), epochs=1
-        )
+        model = TransformerSurrogate(jax.random.PRNGKey(0), 1, 1, 1, hidden_size=4)
+        fitted = model.fit((jnp.zeros((2, 2)), jnp.ones((2, 1))), epochs=1)
         ```
 
         Args:
@@ -1729,12 +1719,8 @@ class DeepEnsembleSurrogate(Surrogate):
             DeepEnsembleSurrogate,
         )
 
-        model = DeepEnsembleSurrogate(
-            jax.random.PRNGKey(0), 2, 1, 1
-        )
-        fitted = model.fit(
-            (jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1
-        )
+        model = DeepEnsembleSurrogate(jax.random.PRNGKey(0), 2, 1, 1)
+        fitted = model.fit((jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1)
         ```
 
         Args:
@@ -1818,9 +1804,7 @@ class MixtureOfExperts(Surrogate):
         from flowtangent.models.surrogates import MixtureOfExperts
 
         model = MixtureOfExperts(jax.random.PRNGKey(0), 2, 1, 1)
-        fitted = model.fit(
-            (jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1
-        )
+        fitted = model.fit((jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1)
         ```
 
         Args:
@@ -1957,9 +1941,7 @@ class FourierNeuralOperator(Surrogate):
         model = FourierNeuralOperator(
             jax.random.PRNGKey(0), 1, 1, modes=2, width=2, grid=4
         )
-        fitted = model.fit(
-            (jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1
-        )
+        fitted = model.fit((jnp.zeros((2, 1)), jnp.ones((2, 1))), epochs=1)
         ```
 
         Args:

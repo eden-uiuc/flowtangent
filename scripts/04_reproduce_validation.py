@@ -1230,7 +1230,7 @@ def write_hygiene_macros(
     n_finished_pts: int,
     n_clean_pts: int,
 ) -> None:
-    """Writes deterministic LaTeX `\newcommand` macros for the mUIUC-4D hygiene audit."""
+    r"""Writes deterministic LaTeX `\newcommand` macros for the mUIUC-4D hygiene audit."""
     if macros_out is None:
         return
 
@@ -1702,7 +1702,7 @@ def main() -> None:
             targets: tuple[str, ...] = ("CL", "log10_CD", "CM"),
             rows_only: bool = False,
         ) -> None:
-            """Writes a LaTeX Table 3 (or bare \\input rows) matching the multi-target diagnostic printout."""
+            r"""Writes a LaTeX Table 3 (or bare \\input rows) matching the multi-target diagnostic printout."""
             ln10 = float(np.log(10.0))
             row_lines: list[str] = []
 

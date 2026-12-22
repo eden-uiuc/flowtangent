@@ -185,9 +185,7 @@ class DataLoader(TorchDataLoader):
     import flowtangent as ft
 
     samples = [(np.ones(4), np.array([1.0])) for _ in range(8)]
-    loader = ft.utils.data.DataLoader(
-        samples, batch_size=4, shuffle=False
-    )
+    loader = ft.utils.data.DataLoader(samples, batch_size=4, shuffle=False)
     x_batch, y_batch = next(iter(loader))
     ```
 
@@ -242,9 +240,7 @@ class LatentDataLoader:
         [(jnp.ones(4), jnp.zeros(1)) for _ in range(4)],
         batch_size=2,
     )
-    latent_loader = ft.utils.data.LatentDataLoader(
-        raw_loader, IdentityManifold()
-    )
+    latent_loader = ft.utils.data.LatentDataLoader(raw_loader, IdentityManifold())
     z_batch, y_batch = next(iter(latent_loader))
     ```
 
@@ -310,9 +306,7 @@ class SlicedDataLoader:
     sliced = ft.utils.data.SlicedDataLoader(
         base, split_indices=3, chunk_idx=1, slice_outputs=False
     )
-    x_part, y_batch = next(
-        iter(sliced)
-    )  # x_part has shape (2, 2)
+    x_part, y_batch = next(iter(sliced))  # x_part has shape (2, 2)
     ```
 
     Attributes:
@@ -392,9 +386,7 @@ def slice_data(data: Any, split_indices: Union[int, Sequence[int]], chunk_idx: i
     from flowtangent.utils.data import slice_data
 
     x, y = jnp.ones((4, 6)), jnp.zeros((4, 2))
-    x_chunk, targets = slice_data(
-        (x, y), split_indices=3, chunk_idx=1
-    )
+    x_chunk, targets = slice_data((x, y), split_indices=3, chunk_idx=1)
     assert x_chunk.shape == (4, 2)
     assert targets is y
     ```
@@ -459,9 +451,7 @@ class Dataset(Module):
     from flowtangent.utils.data import load_dataset
 
     ds = load_dataset(
-        pd.DataFrame(
-            {"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.3, 0.5]}
-        )
+        pd.DataFrame({"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.3, 0.5]})
     )
     ds = ds.add_variable("CL_sq", ds.CL**2, quiet=True)
     sub = ds.filter(ds.alpha > 0.0)
@@ -514,9 +504,7 @@ class Dataset(Module):
 
         ### Usage Example
         ```python
-        ds_scaled = ds.transform_variable(
-            lambda row: {**row, "CL": 2.0 * row["CL"]}
-        )
+        ds_scaled = ds.transform_variable(lambda row: {**row, "CL": 2.0 * row["CL"]})
         ```
 
         Args:
@@ -542,9 +530,7 @@ class Dataset(Module):
         ```python
         import jax.numpy as jnp
 
-        ds_ext = ds.add_variable(
-            "log10_Re", jnp.log10(ds.Re), quiet=True
-        )
+        ds_ext = ds.add_variable("log10_Re", jnp.log10(ds.Re), quiet=True)
         ```
 
         Args:
@@ -743,9 +729,7 @@ class Dataset(Module):
         import pandas as pd
         from flowtangent.utils.data import DataFrameDataset
 
-        dataset = DataFrameDataset(
-            pd.DataFrame({"x": [0.0, 1.0, 2.0]})
-        )
+        dataset = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0]}))
         subset = dataset.filter(jnp.array([2]))
         assert subset.x.shape == (1,)
         ```
@@ -836,9 +820,7 @@ class Dataset(Module):
         import pandas as pd
         from flowtangent.utils.data import DataFrameDataset
 
-        dataset = DataFrameDataset(
-            pd.DataFrame({"x": [0.0, 1.0, 2.0]})
-        )
+        dataset = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0]}))
         assert dataset[-1]["x"] == 2.0
         assert dataset[:2]["x"].shape == (2,)
         ```
@@ -2170,7 +2152,7 @@ class XArrayProxy:
                             self._var_map[str(label)] = (var_name, dim)
 
     def create_stacked_view(self, stack_dims: list[str]) -> "XArrayProxy":
-        """Return a shallow-copied proxy configured for virtual Cartesian index unraveling.
+        r"""Return a shallow-copied proxy configured for virtual Cartesian index unraveling.
 
         Records ``stack_dims`` and precomputes the Cartesian product length
         $\\prod_{d \\in \\text{stack\\_dims}} N_d$ without copying or materializing underlying
@@ -2262,9 +2244,7 @@ class DataFrameDataset(Dataset):
     import pandas as pd
     from flowtangent.utils.data import DataFrameDataset
 
-    df = pd.DataFrame(
-        {"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.32, 0.54]}
-    )
+    df = pd.DataFrame({"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.32, 0.54]})
     ds = DataFrameDataset(df)
     assert len(ds) == 3
     ```
@@ -2658,7 +2638,7 @@ class XArrayDataset(Dataset):
         object.__setattr__(self, "_len", self.proxy.ds.sizes[first_dim])
 
     def to_tabular(self, stack_dims: list[str]) -> "XArrayDataset":
-        """Project an N-dimensional archive onto a flat 1D tabular view via virtual index unraveling.
+        r"""Project an N-dimensional archive onto a flat 1D tabular view via virtual index unraveling.
 
         Configures a stacked :class:`XArrayProxy` over ``stack_dims`` so 1D row indices
         unravel automatically across Cartesian product dimensions (e.g., ``["run", "alpha"]``)
@@ -2784,12 +2764,8 @@ def random_split(data: Dataset, lengths: Sequence[int | float], key: jax.Array):
         random_split,
     )
 
-    ds = DataFrameDataset(
-        pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0, 4.0]})
-    )
-    train_ds, val_ds = random_split(
-        ds, [0.8, 0.2], jax.random.PRNGKey(0)
-    )
+    ds = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0, 4.0]}))
+    train_ds, val_ds = random_split(ds, [0.8, 0.2], jax.random.PRNGKey(0))
     assert len(train_ds) == 4 and len(val_ds) == 1
     ```
 

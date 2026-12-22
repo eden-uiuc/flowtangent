@@ -181,9 +181,7 @@ class BatchedAnalysis(Process):
                 ),
             )
         )
-        result, system, settings = analysis(
-            ft.State(), ft.System(), ft.Settings()
-        )
+        result, system, settings = analysis(ft.State(), ft.System(), ft.Settings())
         ```
 
         Args:

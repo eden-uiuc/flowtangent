@@ -85,9 +85,7 @@ def quadratic_penalty(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwarg
     import jax.numpy as jnp
     from flowtangent.opt._funcs import quadratic_penalty
 
-    value = quadratic_penalty(
-        jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1))
-    )
+    value = quadratic_penalty(jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1)))
     ```
 
     Args:
@@ -123,9 +121,7 @@ def linear_penalty(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwargs) 
     import jax.numpy as jnp
     from flowtangent.opt._funcs import linear_penalty
 
-    value = linear_penalty(
-        jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1))
-    )
+    value = linear_penalty(jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1)))
     ```
 
     Args:
@@ -164,9 +160,7 @@ def log_barrier(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwargs) -> 
     import jax.numpy as jnp
     from flowtangent.opt._funcs import log_barrier
 
-    value = log_barrier(
-        jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1))
-    )
+    value = log_barrier(jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1)))
     ```
 
     Args:
@@ -204,9 +198,7 @@ def inverse_barrier(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwargs)
     import jax.numpy as jnp
     from flowtangent.opt._funcs import inverse_barrier
 
-    value = inverse_barrier(
-        jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1))
-    )
+    value = inverse_barrier(jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1)))
     ```
 
     Args:
@@ -244,9 +236,7 @@ def exponential_penalty(x: jax.Array, bounds: tuple[jax.Array, jax.Array], k: fl
     import jax.numpy as jnp
     from flowtangent.opt._funcs import exponential_penalty
 
-    value = exponential_penalty(
-        jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1))
-    )
+    value = exponential_penalty(jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1)))
     ```
 
     Args:
@@ -284,9 +274,7 @@ def infinite_penalty(x: jax.Array, bounds: tuple[jax.Array, jax.Array], **kwargs
     import jax.numpy as jnp
     from flowtangent.opt._funcs import infinite_penalty
 
-    value = infinite_penalty(
-        jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1))
-    )
+    value = infinite_penalty(jnp.array([0.5]), (jnp.zeros(1), jnp.ones(1)))
     ```
 
     Args:
