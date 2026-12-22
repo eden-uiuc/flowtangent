@@ -91,7 +91,6 @@ class Parameter(Module):
 
     def __post_init__(self):
         """Normalize ``path`` into a :class:`TreePath`, synthesize accessors, and warn on misconfiguration."""
-
         has_path = self.path is not None
         has_extract = self.extract_func is not None
         has_update = self.update_func is not None
@@ -129,7 +128,6 @@ class Parameter(Module):
             Any: Leaf payload from ``TreePath.cast(self.path).value``, or ``jnp.empty(0)``
                 if ``self.path`` is ``None``.
         """
-
         if self.path is not None:
             return TreePath.cast(self.path).value
         else:
@@ -148,7 +146,6 @@ class Parameter(Module):
         Raises:
             AssertionError: If called when ``self.max_std`` is ``None``.
         """
-
         assert self.max_std is not None
         v_max = float(self.max_std) ** 2
         defaults = {
@@ -184,7 +181,6 @@ class Parameter(Module):
         Raises:
             AttributeError: If ``trust_fn`` is a string not found in ``opt_funcs``.
         """
-
         dtype = jnp.asarray(variance).dtype
         if self.max_std is None:
             return jnp.array(1.0, dtype=dtype)
@@ -214,7 +210,6 @@ class Parameter(Module):
         Returns:
             jax.Array: Scalar log-trust penalty in $(-\infty, 0.0]$ matching ``variance.dtype``.
         """
-
         dtype = jnp.asarray(variance).dtype
         if self.max_std is None:
             return jnp.array(0.0, dtype=dtype)
@@ -377,7 +372,6 @@ class Requirement(Parameter):
 
     def __post_init__(self):
         """Validate bound consistency, record custom-extractor status, and initialize :class:`Parameter`."""
-
         if self.eq_bound is not None and (self.lower_bound is not None or self.upper_bound is not None):
             raise ValueError(
                 f"Requirement '{self.name}' cannot specify `eq_bound` alongside `lower_bound`/`upper_bound`."
@@ -403,7 +397,6 @@ class Requirement(Parameter):
         Returns:
             bool: ``True`` for equality constraints, ``False`` for interval/one-sided bounds.
         """
-
         return self.eq_bound is not None
 
     @property
@@ -413,7 +406,6 @@ class Requirement(Parameter):
         Returns:
             bool: ``True`` if the constraint enforces a hard barrier/bijector bound.
         """
-
         return self.penalty_fn == "infinite_penalty" or self.penalty_fn is getattr(opt_funcs, "infinite_penalty", None)
 
     def _effective_bounds(self, dtype) -> tuple[jax.Array, jax.Array]:
@@ -426,7 +418,6 @@ class Requirement(Parameter):
             tuple[jax.Array, jax.Array]: Pair ``(lo_eff, hi_eff)`` with $\\pm\\infty$ fill
                 on unconstrained sides.
         """
-
         if self.eq_bound is not None:
             lo = jnp.array(self.eq_bound - self.tolerance, dtype=dtype)
             hi = jnp.array(self.eq_bound + self.tolerance, dtype=dtype)
@@ -452,7 +443,6 @@ class Requirement(Parameter):
         Raises:
             AttributeError: If ``penalty_fn`` is a string identifier absent from ``opt_funcs``.
         """
-
         return getattr(opt_funcs, self.penalty_fn) if isinstance(self.penalty_fn, str) else self.penalty_fn
 
     def evaluate(
@@ -497,7 +487,6 @@ class Requirement(Parameter):
             KeyError: If ``self.name`` is absent from ``vals_dict`` when ``extract_func`` is not custom.
             AttributeError: If ``self.penalty_fn`` cannot be resolved in ``opt_funcs``.
         """
-
         # 1. Extract target quantity (scalar or 1D/ND array)
         if not self._is_custom_extractor:
             val = jnp.asarray(vals_dict[str(self.name)])
@@ -666,7 +655,6 @@ class LatentBijector(Module):
         Returns:
             int: Cardinality ``len(self.free_indices)``.
         """
-
         return len(self.free_indices)
 
     def forward_and_log_det(self, u: jax.Array) -> tuple[jax.Array, jax.Array]:
@@ -682,7 +670,6 @@ class LatentBijector(Module):
             tuple[jax.Array, jax.Array]: Pair ``(x, log_abs_det_jacobian)`` where ``x`` has shape
                 ``(latent_dim,)`` and ``log_abs_det_jacobian`` is a 0D scalar JAX array.
         """
-        
         if self.free_dim == 0:
             return self.fixed_values, jnp.array(0.0, dtype=self.fixed_values.dtype)
 
@@ -729,7 +716,6 @@ class LatentBijector(Module):
         Returns:
             jax.Array: Full latent coordinate vector, 1D array of shape ``(latent_dim,)``.
         """
-
         x, _ = self.forward_and_log_det(u)
         return x
 
@@ -747,7 +733,6 @@ class LatentBijector(Module):
         Returns:
             jax.Array: Unconstrained solver vector, 1D array of shape ``(free_dim,)``.
         """
-
         if self.free_dim == 0:
             return jnp.empty((0,), dtype=x.dtype)
 
@@ -857,7 +842,6 @@ class DesignSpace(Module):
         Returns:
             dict[str, Parameter]: Mapping from ``str(p.name)`` to its :class:`Parameter` instance.
         """
-
         return {str(p.name): p for p in self.parameters}
 
     @property
@@ -867,7 +851,6 @@ class DesignSpace(Module):
         Returns:
             tuple[Parameter, ...]: Input :class:`Parameter` descriptors in declaration order.
         """
-
         return tuple(p for p in self.parameters if not p.is_output)
 
     @property
@@ -877,7 +860,6 @@ class DesignSpace(Module):
         Returns:
             tuple[Parameter, ...]: Output :class:`Parameter` descriptors in declaration order.
         """
-
         return tuple(p for p in self.parameters if p.is_output)
 
     @property
@@ -890,7 +872,6 @@ class DesignSpace(Module):
         Returns:
             jax.Array: Packed physical input matrix of shape ``(N, D_in)``.
         """
-
         # Because self.inputs is sorted, this guarantees the exact same
         # packing order as ravel_pytree
         cols = [jnp.atleast_1d(getattr(self.dataset, str(p.name))) for p in self.inputs]
@@ -903,7 +884,6 @@ class DesignSpace(Module):
         Returns:
             jax.Array: Packed target output matrix of shape ``(N, D_out)``.
         """
-
         cols = [jnp.atleast_1d(getattr(self.dataset, str(p.name))) for p in self.outputs]
         return jnp.column_stack(cols)
 
@@ -919,7 +899,6 @@ class DesignSpace(Module):
         Raises:
             AttributeError: If ``name`` is neither a registered parameter nor a module attribute.
         """
-
         if name in self._param_map:
             return self._param_map[name]
         return object.__getattribute__(self, name)
@@ -931,7 +910,6 @@ class DesignSpace(Module):
             ValueError: If ``dataset`` is empty, an uninitialized parameter is missing from
                 ``dataset``, or a user-supplied default shape disagrees with ``dataset[0]``.
         """
-
         if len(self.dataset) == 0:
             raise ValueError("Dataset must have at least one row to infer Parameter shapes.")
 
@@ -1012,7 +990,6 @@ class DesignSpace(Module):
         Raises:
             AssertionError: If ``test_split`` is provided without a ``split_key``.
         """
-
         if test_split is not None:
             assert split_key is not None, "Creating a test dataloader requires a split_key."
             train_data, test_data = random_split(self.dataset, [1.0 - test_split, test_split], split_key)  # type: ignore
@@ -1084,7 +1061,6 @@ class DesignSpace(Module):
         Raises:
             KeyError: If any parameter in :attr:`inputs` is missing from ``physical_inputs``.
         """
-
         try:
             # Extract into a Tuple (strictly ordered by self.inputs)
             ordered_vals = tuple(physical_inputs[p.name] for p in self.inputs)
@@ -1106,7 +1082,6 @@ class DesignSpace(Module):
             dict[str, jax.Array]: Mapping from each input parameter name to its unraveled
                 physical array leaf.
         """
-
         # Decode returns the flat 1D array
         flat_x = self.manifold.decode(z)
 
@@ -1129,7 +1104,6 @@ class DesignSpace(Module):
             SurrogateEvaluation: Surrogate prediction payload carrying posterior means (and
                 optional variances/derivatives).
         """
-
         if x is None:
             # Grab current state directly from the Parameter objects
             current_inputs = {p.name: p.value for p in self.inputs}
@@ -1214,7 +1188,6 @@ class DesignSpace(Module):
             ValueError: If ``domain`` is not ``"latent"`` or ``"primal"``, or if zero feasible
                 points are found across the dataset.
         """
-
         req_names = extra_requirements or [r.name for r in self.requirements]
 
         if sampler is None:
@@ -1269,7 +1242,6 @@ class DesignSpace(Module):
             tuple[jax.Array, jax.Array]: Pair ``(lower_bound, upper_bound)`` of 1D arrays matching
                 the requested domain dimension.
         """
-        
         valid_points = self.sample_feasible(**kwargs)
         lower_bound = jnp.min(valid_points, axis=0) - padding
         upper_bound = jnp.max(valid_points, axis=0) + padding
@@ -1292,7 +1264,6 @@ class DesignSpace(Module):
                 Tuple ``(preds, full_means, full_vars)`` where ``full_vars`` is ``None`` for
                 purely deterministic surrogates.
         """
-
         s_model = self.surrogate if surrogate_view is None else surrogate_view
         preds = s_model.predict(z, compute_derivatives=False)
 
@@ -1331,7 +1302,6 @@ class DesignSpace(Module):
         Returns:
             jax.Array: Non-negative scalar deterministic penalty sum.
         """
-
         wanted = set(soft_req_names)
         cost = jnp.array(0.0, dtype=preds.mean.dtype)
         for req in self.requirements:
@@ -1389,7 +1359,6 @@ class DesignSpace(Module):
                 latent coordinates remain after applying ``opt_vars`` and hard equalities.
             TypeError: If ``initial_values`` is not a ``jax.Array``, ``dict``, or ``None``.
         """
-
         D = self.manifold.latent_dim
 
         # 1. Resolve initial latent point x0
@@ -1512,7 +1481,6 @@ class DesignSpace(Module):
             DesignSpace: Updated ``DesignSpace`` PyTree with the new observation appended to
                 ``dataset._appended_data``.
         """
-        
         # 1. Reconstruct physical geometry
         opt_dict = self.reconstruct(new_latents)
 
@@ -1568,7 +1536,6 @@ class DesignSpace(Module):
         Returns:
             DesignSpace: Updated ``DesignSpace`` PyTree carrying the refitted manifold and surrogate.
         """
-
         train_dl, test_dl = self.get_dataloaders(batch_size=batch_size, test_split=test_split, **dataloader_kwargs)
 
         if manifold_epochs > 0:
@@ -1603,7 +1570,6 @@ class DesignSpace(Module):
             dict[str, tuple[int, float, float]]: Mapping from ``"z_k"`` and separable scalar
                 input names to ``(latent_axis_idx, primal_origin_offset, dz_dprimal_slope)``.
         """
-
         D = self.manifold.latent_dim
         axis_map: dict[str, tuple[int, float, float]] = {f"z_{k}": (k, 0.0, 1.0) for k in range(D)}
 
@@ -1684,7 +1650,6 @@ class DesignSpace(Module):
             ValueError: If conflicting hard equalities or empty/inverted hard box intervals are
                 detected on any separable latent axis.
         """
-
         D = self.manifold.latent_dim
         all_reqs = tuple(self.requirements) + tuple(extra_requirements)
         output_names = {str(p.name) for p in self.outputs}
@@ -1851,7 +1816,6 @@ class ActiveSpace(DesignSpace):
         Raises:
             TypeError: If ``self.surrogate`` returns a non-probabilistic evaluation without variances.
         """
-
         preds = super().evaluate(x, compute_derivatives)
         if not preds.is_probabilistic:
             raise TypeError(f"Surrogate {type(self.surrogate).__name__} does not return variances.")
@@ -1874,7 +1838,6 @@ class ActiveSpace(DesignSpace):
             TypeError: If ``self.surrogate`` does not provide predictive variances.
             AttributeError: If ``method`` is not registered in ``opt_funcs``.
         """
-
         preds = self.evaluate(z)
         trust_fn = getattr(opt_funcs, method)
         return trust_fn(preds.variance, **kwargs)
@@ -1966,7 +1929,6 @@ class ActiveSpace(DesignSpace):
             AttributeError: If ``method`` is not found in ``opt_funcs``.
             ValueError: If ``target_quantity`` is not among :attr:`outputs`.
         """
-
         acq_fn = getattr(opt_funcs, method)
         out_names = [p.name for p in self.outputs]
         target_idx = out_names.index(target_quantity)
@@ -2010,7 +1972,6 @@ class ActiveSpace(DesignSpace):
         Returns:
             dict[str, Any]: Optimization result bundle returned by :meth:`optimize`.
         """
-
         if method_kwargs is None:
             method_kwargs = {}
 
@@ -2052,7 +2013,6 @@ class ActiveSpace(DesignSpace):
             ValueError: If ``target_requirement`` is not present in ``self.requirements``.
             AttributeError: If ``method`` is not found in ``opt_funcs``.
         """
-
         if method_kwargs is None:
             method_kwargs = {}
         if opt_kwargs is None:
@@ -2124,7 +2084,6 @@ class ActiveSpace(DesignSpace):
             ValueError: If ``new_latents`` is ``None`` and either ``target_quantity`` or
                 ``opt_vars`` is omitted.
         """
-
         if new_latents is None:
             if target_quantity is None or opt_vars is None:
                 raise ValueError("Must provide target_quantity and opt_vars if new_latents is None.")
@@ -2178,7 +2137,6 @@ class ActiveSpace(DesignSpace):
         Raises:
             TypeError: If the evaluated surrogate does not return posterior variances.
         """
-        
         preds, full_means, full_vars = self._unpack_single_eval(x, surrogate_view=surrogate_view)
         if not preds.is_probabilistic or full_vars is None:
             raise TypeError(f"Surrogate {type(self.surrogate).__name__} does not return variances.")
@@ -2221,7 +2179,6 @@ class ActiveSpace(DesignSpace):
         Returns:
             jax.Array: Non-negative scalar combined penalty cost.
         """
-
         if full_vars is None:
             return super()._optimization_penalty_cost(preds, full_means, None, soft_req_names)
 
@@ -2316,7 +2273,6 @@ class ActiveSpace(DesignSpace):
             RuntimeError: If every initial draw in ``init_pool_size`` evaluates to ``-inf``
                 log-posterior under hard constraints or ``max_std`` barriers.
         """
-
         if method == "dataset":
             return super().sample_feasible(num_samples=num_samples, domain=domain, **kwargs)
 

@@ -125,7 +125,6 @@ class Airfoil(Component):
         References:
             1. Abbott, I. H. & von Doenhoff, A. E. (1959). *Theory of Wing Sections*. Dover Publications.
         """
-
         theta = jnp.linspace(0, jnp.pi, n_points)
         x = 0.5 * (1 - jnp.cos(theta))
 

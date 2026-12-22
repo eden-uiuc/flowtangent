@@ -1,7 +1,6 @@
 """Synthetic data tests for collation, loaders, views, and file proxies."""
 
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import h5py
@@ -22,11 +21,9 @@ from flowtangent.utils.data import (
     DataFrameDataset,
     DataLoader,
     Dataset,
-    LatentDataLoader,
     MATDataset,
     MemoryProxy,
     ParquetProxy,
-    SlicedDataLoader,
     load_dataset,
     numpy_collate,
     slice_data,

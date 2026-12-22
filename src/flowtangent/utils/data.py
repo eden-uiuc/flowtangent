@@ -119,7 +119,6 @@ def numpy_collate(batch: list[Any]) -> Any:
         ValueError: If array leaves across samples have incompatible shapes for stacking.
         KeyError: If a subsequent dictionary sample is missing a key from ``batch[0]``.
     """
-
     elem = batch[0]
 
     if isinstance(elem, torch.Tensor):
@@ -158,7 +157,6 @@ def _array_in_memory(arr: Any) -> bool:
         bool: ``True`` if ``arr`` is resident in memory as an eager buffer, ``False``
             if backed by chunked or out-of-core lazy storage.
     """
-
     xr_flag = getattr(arr, "_in_memory", None)
     if xr_flag is not None:
         return bool(xr_flag)
@@ -216,7 +214,6 @@ class DataLoader(TorchDataLoader):
                 mini-batch. Defaults to :func:`numpy_collate`.
             **kwargs (Any): Additional keyword arguments forwarded to ``torch.utils.data.DataLoader``.
         """
-
         super().__init__(dataset=dataset, batch_size=batch_size, shuffle=shuffle, collate_fn=collate_fn, **kwargs)
 
 
@@ -261,7 +258,6 @@ class LatentDataLoader:
             dataloader (Any): Base loader yielding ``(x_batch, y_batch)`` tuples.
             manifold (Any): FlowTangent manifold or autoencoder exposing ``encode(x)``.
         """
-
         self.dataloader = dataloader
         self.manifold = manifold
         self.dataset = dataloader.dataset  # Satisfies duck-typing checks
@@ -272,7 +268,6 @@ class LatentDataLoader:
         Returns:
             Iterator[tuple[jax.Array, Any]]: Stream of encoded latent inputs and unmodified targets.
         """
-
         for x_batch, y_batch in self.dataloader:
             # Encode physical batch to latent batch
             z_batch = jax.vmap(self.manifold.encode)(x_batch)
@@ -284,7 +279,6 @@ class LatentDataLoader:
         Returns:
             int: Batch count reported by ``len(self.dataloader)``.
         """
-
         return len(self.dataloader)
 
 
@@ -328,7 +322,6 @@ class SlicedDataLoader:
             slice_outputs (bool): Slice ``y_batch`` along ``axis=-1`` when ``True``, or ``x_batch`` when ``False``.
                 Defaults to ``False``.
         """
-
         self.dataloader = dataloader
         self.split_indices = split_indices
         self.chunk_idx = chunk_idx
@@ -342,7 +335,6 @@ class SlicedDataLoader:
             Iterator[Any]: ``(x_chunk, y_batch)``, ``(x_batch, y_chunk)``, or ``x_chunk`` depending
                 on batch structure and ``slice_outputs``.
         """
-
         for batch in self.dataloader:
             if isinstance(batch, (tuple, list)):
                 x_batch, y_batch = batch
@@ -362,7 +354,6 @@ class SlicedDataLoader:
         Returns:
             int: Batch count reported by ``len(self.dataloader)``.
         """
-
         return len(self.dataloader)
 
 
@@ -490,7 +481,6 @@ class Dataset(Module):
         Returns:
             list[str]: Deduplicated, alphabetically sorted variable identifiers.
         """
-
         virtual_keys = list(self._virtual_columns.keys())
         return sorted(list(set(list(self._proxy_vars) + virtual_keys)))
 
@@ -512,7 +502,6 @@ class Dataset(Module):
         Returns:
             Dataset: Shallow dataset copy carrying the extended transform pipeline.
         """
-
         new_tfs = self._transforms + (transform_fn,)
         new_ds = copy.copy(self)
         object.__setattr__(new_ds, "_transforms", new_tfs)
@@ -545,7 +534,6 @@ class Dataset(Module):
         Raises:
             ValueError: If ``data`` is provided and ``len(data) != len(self)``.
         """
-
         if not quiet:
             warnings.warn(
                 f"Creating virtual dataset column for new variable '{name}'. "
@@ -611,7 +599,6 @@ class Dataset(Module):
         Raises:
             ValueError: If the materialized array length does not match ``len(self)``.
         """
-
         # 1. Ask the backend to spin up a temporary compute engine just for this math
         with self.proxy._compute_engine(chunk_size=chunk_size, **compute_kwargs) as compute_env:
             # 2. Execute the user's graph
@@ -648,7 +635,6 @@ class Dataset(Module):
         Raises:
             ValueError: If a value in ``row_dict`` cannot be reshaped to ``(1, *trailing_shape)``.
         """
-
         new_appended = dict(self._appended_data)
 
         base_columns = {}
@@ -704,7 +690,6 @@ class Dataset(Module):
         Returns:
             Dataset: New ``Dataset`` PyTree restricted to the selected rows.
         """
-
         mask = jnp.asarray(mask)
 
         # Convert boolean mask to integer indices
@@ -749,7 +734,6 @@ class Dataset(Module):
             ValueError: If appended rows have incompatible trailing dimensions for concatenation.
             OSError: If an underlying disk read fails.
         """
-
         if name.startswith("_"):
             return object.__getattribute__(self, name)
 
@@ -809,7 +793,6 @@ class Dataset(Module):
         Returns:
             int: Filtered index count when filtered, otherwise root length plus appended rows.
         """
-
         if self._indices is not None:
             return len(self._indices)
         return object.__getattribute__(self, "_len") + self._appended_len
@@ -844,7 +827,6 @@ class Dataset(Module):
             AttributeError: If a variable in :attr:`full_vars` cannot be resolved.
             OSError: If an underlying file read fails.
         """
-
         # Fast-path for single integer indexing (PyTorch DataLoader)
         if isinstance(idx, int):
             row = {}
@@ -944,7 +926,6 @@ class StreamingDataset(IterableDataset):
             read_cols (Optional[list[str]]): Explicit subset of columns to fetch before transforms;
                 defaults to ``dataset.full_vars`` when ``None``.
         """
-
         super().__init__()
         self.dataset = dataset
         self.in_names = in_names
@@ -960,7 +941,6 @@ class StreamingDataset(IterableDataset):
         Returns:
             int: Ceiling division ``ceil(total_rows / batch_size)``.
         """
-
         return math.ceil(self.total_rows / self.batch_size)
 
     @cached_property
@@ -970,7 +950,6 @@ class StreamingDataset(IterableDataset):
         Returns:
             bool: ``True`` if every non-virtual proxy column in ``read_cols`` is eager in RAM.
         """
-
         proxy = getattr(self.dataset, "proxy", None)
         if proxy is None:
             return True
@@ -989,7 +968,6 @@ class StreamingDataset(IterableDataset):
             dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]]: Mapping from column name
                 to ``(buffer, dims_or_none)`` when :attr:`_dataset_in_memory` is ``True``.
         """
-
         cols: dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]] = {}
         proxy = getattr(self.dataset, "proxy", None)
         if proxy is None or not self._dataset_in_memory:
@@ -1026,7 +1004,6 @@ class StreamingDataset(IterableDataset):
         Raises:
             TypeError: If ``indices`` is a multi-dimensional tuple and no supported ND
         """
-
         # 0. In-Memory Direct NumPy Fast Path (converts PandasIndexingAdapter -> ndarray safely)
         if _array_in_memory(lazy_arr):
             raw_buf = np.asarray(lazy_arr.values if hasattr(lazy_arr, "values") else lazy_arr)
@@ -1141,7 +1118,6 @@ class StreamingDataset(IterableDataset):
             tuple[np.ndarray, np.ndarray]: Tuple ``(X_np, Y_np)`` of 2D host matrices with
                 leading dimension ``len(batch_indices)``.
         """
-
         base_mask = batch_indices < orig_len
         base_idx = batch_indices[base_mask]
         app_idx = batch_indices[~base_mask] - orig_len
@@ -1204,7 +1180,6 @@ class StreamingDataset(IterableDataset):
                 with shapes ``(B, len(in_names))`` and ``(B, len(out_names))`` (or wider
                 if individual columns carry trailing dimensions).
         """
-
         rng = np.random.default_rng(seed=42)
 
         proxy = getattr(self.dataset, "proxy", None)
@@ -1336,7 +1311,6 @@ def load_dataset(source: Union[str, Path, Any], *args, **kwargs) -> Dataset:
         ValueError: If ``source`` is ``None`` or carries an unrecognized file extension.
         TypeError: If ``source`` is neither a path-like object nor a supported DataFrame.
     """
-
     if source is None:
         raise ValueError("ft.Dataset requires a source when instantiated directly.")
 
@@ -1400,7 +1374,6 @@ class MemoryProxy:
         Args:
             data_dict (dict[str, Any]): Mapping from column identifiers to in-memory arrays.
         """
-
         self._data = data_dict
 
     def __getattr__(self, name: str):
@@ -1415,7 +1388,6 @@ class MemoryProxy:
         Raises:
             AttributeError: If ``name`` starts with ``_`` or is absent from ``_data``.
         """
-
         if name.startswith("_"):
             raise AttributeError
         if name in self._data:
@@ -1428,7 +1400,6 @@ class MemoryProxy:
         Returns:
             list[str]: Column keys stored in ``_data``.
         """
-
         return list(self._data.keys())
 
     def get_row(self, name: str, idx: int):
@@ -1445,7 +1416,6 @@ class MemoryProxy:
             AttributeError: If ``name`` is not present in ``_data``.
             IndexError: If ``idx`` is out of bounds for the target column.
         """
-
         if name not in self._data:
             raise AttributeError(f"MemoryProxy has no attribute '{name}'")
         return self._data[name][idx]
@@ -1460,7 +1430,6 @@ class MemoryProxy:
         Yields:
             dict[str, Any]: Underlying ``_data`` dictionary of column arrays.
         """
-
         yield self._data
 
 
@@ -1491,7 +1460,6 @@ class ParquetProxy:
             file_path (str | Path): Path to the on-disk ``.parquet`` file.
             columns (list[str]): Column names available in the Parquet schema.
         """
-
         self._file_path = file_path
         self._columns = columns
         # Cache to store columns as they are requested
@@ -1512,7 +1480,6 @@ class ParquetProxy:
             IndexError: If ``idx`` falls outside the column bounds.
             OSError: If PyArrow fails to read ``_file_path``.
         """
-
         if name not in self._columns:
             raise AttributeError(f"ParquetProxy has no column '{name}'")
 
@@ -1536,7 +1503,6 @@ class ParquetProxy:
             AttributeError: If ``name`` starts with ``_`` or is not in ``_columns``.
             OSError: If PyArrow fails to read ``_file_path``.
         """
-
         if name.startswith("_"):
             raise AttributeError
         if name in self._columns:
@@ -1552,7 +1518,6 @@ class ParquetProxy:
         Returns:
             list[str]: Registered column names from ``_columns``.
         """
-
         return self._columns
 
     @contextmanager
@@ -1565,7 +1530,6 @@ class ParquetProxy:
         Yields:
             pl.LazyFrame: Lazy Polars query handle over ``_file_path``.
         """
-
         df = pl.scan_parquet(self._file_path)
         yield df
 
@@ -1598,7 +1562,6 @@ class ZarrGroupProxy:
             zarr_path (str): Root path to the on-disk ``.zarr`` store.
             group_path (str): Relative subgroup path within the store. Defaults to ``""``.
         """
-
         self._zarr_path = zarr_path
         self._group_path = group_path
 
@@ -1608,7 +1571,6 @@ class ZarrGroupProxy:
         Returns:
             zarr.Group: Active Zarr group handle.
         """
-
         root = zarr.open_group(self._zarr_path, mode="r")
         return root[self._group_path] if self._group_path else root
 
@@ -1624,7 +1586,6 @@ class ZarrGroupProxy:
         Raises:
             AttributeError: If ``name`` starts with ``_`` or does not exist in the group.
         """
-
         if name.startswith("_"):
             raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
 
@@ -1645,7 +1606,6 @@ class ZarrGroupProxy:
         Returns:
             list[str]: Keys available at ``_group_path``.
         """
-
         return list(self._get_zarr_obj().keys())
 
     def get_row(self, name: str, idx: int):
@@ -1662,7 +1622,6 @@ class ZarrGroupProxy:
             AttributeError: If ``name`` is not present in the Zarr group.
             IndexError: If ``idx`` is out of bounds for the Zarr array.
         """
-
         obj = self._get_zarr_obj()
         if name not in obj:
             raise AttributeError(f"Zarr group '{self._group_path or 'root'}' has no array '{name}'.")
@@ -1683,7 +1642,6 @@ class ZarrGroupProxy:
         Yields:
             dict[str, da.Array]: Mapping from Zarr array names to lazy Dask arrays.
         """
-
         obj = self._get_zarr_obj()
         arrays = {}
 
@@ -1726,7 +1684,6 @@ class HDF5GroupProxy:
             file_path (str | Path): Path to the ``.h5`` / ``.hdf5`` file.
             group_path (str): Internal subgroup path. Defaults to ``""``.
         """
-
         self._file_path = str(file_path)
         self._group_path = group_path
 
@@ -1739,7 +1696,6 @@ class HDF5GroupProxy:
         Returns:
             h5py.Group | h5py.File: Target HDF5 group object.
         """
-
         return f[self._group_path] if self._group_path else f
 
     def __getattr__(self, name: str):
@@ -1755,7 +1711,6 @@ class HDF5GroupProxy:
             AttributeError: If ``name`` starts with ``_`` or is absent from the group.
             OSError: If ``h5py`` cannot open ``_file_path``.
         """
-
         if name.startswith("_"):
             raise AttributeError
 
@@ -1778,7 +1733,6 @@ class HDF5GroupProxy:
         Returns:
             list[str]: Member keys inside ``_group_path``.
         """
-
         with h5py.File(self._file_path, "r") as f:
             group = self._get_obj(f)
             return list(group.keys())
@@ -1798,7 +1752,6 @@ class HDF5GroupProxy:
             ValueError: If ``idx`` is invalid for ``h5py`` hyperslab selection.
             OSError: If ``h5py`` fails to read ``_file_path``.
         """
-
         with h5py.File(self._file_path, "r") as f:
             group = self._get_obj(f)
             if name not in group:
@@ -1817,7 +1770,6 @@ class HDF5GroupProxy:
         Yields:
             dict[str, da.Array]: Mapping from dataset names to Dask arrays backed by the open HDF5 handle.
         """
-
         with h5py.File(self._file_path, "r") as f:
             group = self._get_obj(f)
             arrays = {}
@@ -1856,7 +1808,6 @@ class NetCDFGroupProxy:
             file_path (str | Path): Path to the NetCDF4 file.
             group_path (str): Internal subgroup path. Defaults to ``""``.
         """
-
         self._file_path = file_path
         self._group_path = group_path
 
@@ -1873,7 +1824,6 @@ class NetCDFGroupProxy:
             AttributeError: If ``name`` starts with ``_`` or is neither a group nor a variable.
             OSError: If ``netCDF4`` cannot open ``_file_path``.
         """
-
         if name.startswith("_"):
             raise AttributeError
 
@@ -1893,7 +1843,6 @@ class NetCDFGroupProxy:
         Returns:
             list[str]: Combined subgroup and variable keys.
         """
-
         with nc.Dataset(self._file_path, "r") as ds:
             grp = ds[self._group_path] if self._group_path else ds
             return list(grp.groups.keys()) + list(grp.variables.keys())
@@ -1913,7 +1862,6 @@ class NetCDFGroupProxy:
             IndexError: If ``idx`` is out of bounds for the NetCDF4 variable.
             OSError: If ``netCDF4`` fails to read ``_file_path``.
         """
-
         with nc.Dataset(self._file_path, "r") as ds:
             grp = ds[self._group_path] if self._group_path else ds
             if name not in grp.variables:
@@ -1932,7 +1880,6 @@ class NetCDFGroupProxy:
         Yields:
             dict[str, da.Array]: Mapping from NetCDF4 variable names to lazy Dask arrays.
         """
-
         with nc.Dataset(self._file_path, "r") as ds:
             grp = ds[self._group_path] if self._group_path else ds
             arrays = {}
@@ -1981,7 +1928,6 @@ class XArrayProxy:
             engine (str): Xarray backend engine name. Defaults to ``"zarr"``.
             **kwargs (Any): Additional keyword arguments forwarded to ``xr.open_dataset``.
         """
-
         self._file_path = file_path
         self._engine = engine
         self._kwargs = kwargs
@@ -2018,7 +1964,6 @@ class XArrayProxy:
         Raises:
             AttributeError: If ``name`` starts with ``_`` or is absent from ``_var_map``.
         """
-
         if name.startswith("_"):
             raise AttributeError
 
@@ -2041,7 +1986,6 @@ class XArrayProxy:
         Returns:
             list[str]: Discoverable variable and coordinate-slice names.
         """
-
         return list(self.ds.data_vars.keys()) + list(self._var_map.keys())
 
     def get_row(self, name: str, idx: int | np.ndarray):
@@ -2061,7 +2005,6 @@ class XArrayProxy:
             AttributeError: If ``name`` is not registered in ``_var_map``.
             IndexError: If ``idx`` exceeds the stacked or primary dimension size.
         """
-
         if name not in self._var_map:
             raise AttributeError(f"XArrayProxy has no variable '{name}'")
 
@@ -2123,7 +2066,6 @@ class XArrayProxy:
         Yields:
             xr.Dataset: Dask-backed ``xarray.Dataset`` rechunked along the primary axis.
         """
-
         # 1. Grab the primary dimension name dynamically to use as the chunking axis
         first_var = list(self.ds.data_vars.values())[0]
         primary_dim = list(first_var.dims)[0]
@@ -2148,7 +2090,6 @@ class XArrayProxy:
         ``data_vars`` and string coordinate labels last so physical feature channels win
         any naming collisions against integer dimension indices.
         """
-
         self._var_map = {}
 
         # 1. Map explicit dimensions/coordinates first (e.g., the integer indices)
@@ -2191,7 +2132,6 @@ class XArrayProxy:
         Raises:
             KeyError: If any dimension name in ``stack_dims`` is not present in ``self.ds.sizes``.
         """
-        
         new_proxy = copy.copy(self)
 
         # Store the dimensions we are virtually stacking
@@ -2247,7 +2187,6 @@ class ZarrDataset(Dataset):
             KeyError: If ``primary_array`` is specified and absent from the Zarr root.
             IndexError: If ``primary_array`` is empty and the Zarr root contains no keys.
         """
-
         object.__setattr__(self, "_virtual_columns", {})
 
         root = zarr.open_group(source, mode="r")
@@ -2293,7 +2232,6 @@ class DataFrameDataset(Dataset):
         Raises:
             ValueError: If ``df`` contains non-numeric columns that cannot cast to ``float32``.
         """
-
         columns = list(df.columns)
         data_arr = df.to_numpy(dtype=np.float32)
 
@@ -2342,7 +2280,6 @@ class HDF5Dataset(Dataset):
             KeyError: If no ``h5py.Dataset`` objects exist at the HDF5 root.
             OSError: If ``file_path`` cannot be opened by ``h5py``.
         """
-
         with h5py.File(file_path, "r") as f:
             if primary_key not in f:
                 datasets = [k for k in f.keys() if isinstance(f[k], h5py.Dataset)]
@@ -2390,7 +2327,6 @@ class ParquetDataset(Dataset):
         Raises:
             OSError: If ``file_path`` cannot be opened or lacks valid Parquet footer metadata.
         """
-
         pf = pq.ParquetFile(file_path)
 
         object.__setattr__(self, "_virtual_columns", {})
@@ -2439,7 +2375,6 @@ class ArrayDataset(Dataset):
             AssertionError: If any array's leading dimension differs from ``arrays[0].shape[0]``.
             IndexError: If ``arrays`` is empty.
         """
-
         assert all(arrays[0].shape[0] == array.shape[0] for array in arrays), "Size mismatch"
         self.arrays = arrays
         super().__init__(source="Arrays", proxy=MemoryProxy({"x_" + str(idx): arr for idx, arr in enumerate(arrays)}))
@@ -2453,7 +2388,6 @@ class ArrayDataset(Dataset):
         Returns:
             dict[str, Any]: Dictionary mapping ``"x_0"``, ``"x_1"``, ... to sliced array entries.
         """
-
         return {"x_" + str(idx): arr[index] for idx, arr in enumerate(self.arrays)}
 
     def __len__(self) -> int:
@@ -2462,7 +2396,6 @@ class ArrayDataset(Dataset):
         Returns:
             int: Leading dimension ``arrays[0].shape[0]``.
         """
-
         return self.arrays[0].shape[0]
 
 
@@ -2498,7 +2431,6 @@ class CSVDataset(Dataset):
         Raises:
             OSError: If ``file_path`` cannot be opened or parsed by PyArrow.
         """
-
         table = pcsv.read_csv(file_path)
         columns = table.column_names
         data_dict = {col: table.column(col).to_numpy() for col in columns}
@@ -2549,7 +2481,6 @@ class NetCDFDataset(Dataset):
             IndexError: If ``primary_variable`` is ``None`` and the root group has no variables.
             OSError: If ``netCDF4`` cannot open ``file_path``.
         """
-
         with nc.Dataset(file_path, "r") as ds:
             vars_list = list(ds.variables.keys())
             primary_variable = primary_variable or vars_list[0]
@@ -2601,7 +2532,6 @@ class MATDataset(Dataset):
             KeyError: If ``primary_key`` is specified and absent from the loaded variables.
             OSError: If ``file_path`` cannot be read.
         """
-
         data_dict = {}
         try:
             mat = sio.loadmat(file_path)
@@ -2664,7 +2594,6 @@ class XArrayDataset(Dataset):
 
     def __post_init__(self):
         """Instantiate :class:`XArrayProxy` when omitted and derive initial primary-axis length."""
-
         if self.proxy is None:
             object.__setattr__(self, "proxy", XArrayProxy(self.source, self.engine))
 
@@ -2693,7 +2622,6 @@ class XArrayDataset(Dataset):
         Raises:
             KeyError: If any dimension in ``stack_dims`` is missing from ``self.proxy.ds.sizes``.
         """
-
         stacked_proxy = self.proxy.create_stacked_view(stack_dims)
 
         new_len = stacked_proxy._stacked_len
@@ -2728,7 +2656,6 @@ class XArrayDataset(Dataset):
         Raises:
             KeyError: If a requested column cannot be resolved in the underlying Xarray dataset.
         """
-
         with self.proxy._compute_engine(chunk_size=chunk_size, **compute_kwargs) as lazy_ds:
             global_valid_mask = None
 
@@ -2818,7 +2745,6 @@ def random_split(data: Dataset, lengths: Sequence[int | float], key: jax.Array):
         IndexError: If ``lengths`` is empty.
         ValueError: If integer ``lengths`` do not sum to ``len(data)``.
     """
-
     data_length = len(data)
     key, subkey = jax.random.split(key)
     idxs = jax.random.permutation(subkey, data_length)

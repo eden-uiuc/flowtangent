@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+
 import numpy as np
 import xarray as xr
-
 
 EXPECTED_COND_VARS = ["flap_angle", "flap_x/c", "Re", "Mach"]
 EXPECTED_POLAR_VARS = [

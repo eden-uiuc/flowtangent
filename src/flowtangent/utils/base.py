@@ -106,7 +106,6 @@ def field(*args: Any, **kwargs: Any) -> Any:
         ValueError: If an instantiated mutable container (`list`, `dict`, or `set`) is
             passed directly instead of a factory class or callable.
     """
-
     as_func: bool = kwargs.pop("as_func", False)
     if len(args) > 2:
         raise TypeError(f"field() takes at most 2 positional arguments ({len(args)} given)")
@@ -184,7 +183,6 @@ def static_field(*args: Any, **kwargs: Any) -> Any:
     Returns:
         Any: Static `dataclasses.Field` descriptor for an `equinox.Module`.
     """
-
     return field(*args, static=True, **kwargs)
 
 
@@ -222,7 +220,6 @@ def method_field(
     Returns:
         T: Static `dataclasses.Field` descriptor typed as `T` for static type checkers.
     """
-
     return field(default, as_func=True, static=True, **kwargs)
 
 
@@ -254,7 +251,6 @@ def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: 
     Returns:
         Any: Equinox-compatible `dataclasses.Field` descriptor backed by a `jnp.empty` factory.
     """
-
     resolved_shape = (shape,) if isinstance(shape, int) else shape
     return field(lambda: jnp.empty(resolved_shape, dtype=dtype), **kwargs)
 

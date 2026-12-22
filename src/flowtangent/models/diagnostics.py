@@ -505,7 +505,6 @@ def _fit_local_hyperplanes(
     Returns:
         tuple[jax.Array, jax.Array]: Tuple ``(r2, grads)`` with shapes ``(N,)`` and ``(N, D)``.
     """
-
     # Gaussian/inverse-distance weights normalized by each point's local median neighbor radius
     h_scale = jnp.clip(jnp.median(dists, axis=1, keepdims=True), min=1e-12)
     weights = jnp.exp(-0.5 * (dists / h_scale) ** 2)  # (N, K)
@@ -588,7 +587,6 @@ def compute_manifold_complexity(
     References:
         1. Cressie, N. (1993). *Statistics for Spatial Data*. Wiley.
     """
-
     Z = jnp.atleast_2d(Z)
     if not isinstance(targets, dict):
         targets = {"target": targets}
@@ -631,7 +629,6 @@ def compute_manifold_complexity(
     local_dz = Z_dist[row_idx, nn_indices]
 
     plane_nn = sorted_nn[:, :k_plane]
-    plane_dists = Z_dist[row_idx, plane_nn]  # (N, k_plane)
     plane_dZ = Z[plane_nn] - Z[:, None, :]  # (N, k_plane, D)
 
     # Compute 1-sigma coordinate scales once outside the target loop: shape (D,)
@@ -827,7 +824,6 @@ def find_top_cliffs(
     Raises:
         ValueError: If no point pairs satisfy $\Vert{}\mathbf{z}_i - \mathbf{z}_j\Vert{}_2 \ge \text{min\_dist}$.
     """
-
     Z = jnp.atleast_2d(Z)
     if not isinstance(targets, dict):
         targets = {"target": targets}
@@ -971,7 +967,6 @@ def evaluate_calibration(
     Raises:
         ValueError: If ``test_x`` is missing for a surrogate or ``target_names`` length mismatches ``test_y``.
     """
-
     if hasattr(preds_or_surrogate, "predict"):
         if test_x is None:
             raise ValueError("test_x is required when passing a Surrogate instance.")
@@ -1038,7 +1033,7 @@ def evaluate_calibration(
             ) #type: ignore
             exp_p, obs_p = uct.metrics_calibration.get_proportion_lists_vectorized( #type: ignore
                 yp, safe_std, yt, num_bins=num_cal_bins, prop_type="interval"
-            ) 
+            )
             results[name] = OutputCalibration(
                 mae=mae,
                 rmse=rmse,
@@ -1133,7 +1128,6 @@ def evaluate_sliced_errors(
     Raises:
         ValueError: If any slice feature length does not match ``test_y``.
     """
-
     if hasattr(preds_or_surrogate, "predict"):
         preds = preds_or_surrogate.predict(test_x, compute_derivatives=False)
     else:

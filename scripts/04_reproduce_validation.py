@@ -9,27 +9,26 @@ Reads strictly from the four archived release artifacts:
 
 from __future__ import annotations
 
-import flowtangent as ft
-from flowtangent.components.airfoils._data import _AF_REGISTRY
-
-import math
 import argparse
 import json
-from pathlib import Path
-from functools import lru_cache
+import math
+import string
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Callable
+
 import jax.numpy as jnp
 import numpy as np
+import plotly.graph_objects as go
 import xarray as xr
+from plotly.subplots import make_subplots
 from safetensors import safe_open
 from safetensors.numpy import load_file
 from tqdm.auto import tqdm
-from typing import Callable
 
-
-from plotly.subplots import make_subplots
-import plotly.graph_objects as go
-
+import flowtangent as ft
+from flowtangent.components.airfoils._data import _AF_REGISTRY
 
 # ======================================================================================================================
 # Helper Functions
@@ -1323,7 +1322,7 @@ def plot_figure3_from_muiuc_raw(
 
     n_clean_pts = int(np.sum(conv_mat))
     n_finished_pts = n_finished_runs * n_alphas
-    
+
     print(
         f"=== Figure 3 Hygiene Audit ===\n"
         f"  Total allocated slots : {n_total:,} ({n_runs:,} runs × {n_alphas} α)\n"
@@ -1399,7 +1398,7 @@ def plot_figure3_from_muiuc_raw(
         ),
     ]
 
-    for r_i, c_i, xv, yv, xt, yt, xr, yr, show_cb in sobol_panels:
+    for r_i, c_i, xv, yv, xt, yt, x_range, y_range, show_cb in sobol_panels:
         fig.add_trace(
             go.Scatter(
                 x=xv,
@@ -1421,8 +1420,8 @@ def plot_figure3_from_muiuc_raw(
             row=r_i,
             col=c_i,
         )
-        fig.update_xaxes(title_text=xt, range=xr, row=r_i, col=c_i)
-        fig.update_yaxes(title_text=yt, range=yr, row=r_i, col=c_i)
+        fig.update_xaxes(title_text=xt, range=x_range, row=r_i, col=c_i)
+        fig.update_yaxes(title_text=yt, range=y_range, row=r_i, col=c_i)
 
     # =========================================================================
     # Panel d (2, 2): 1D Survival vs. α (Overall + Stratified by Mach Regime)

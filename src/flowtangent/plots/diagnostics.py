@@ -757,7 +757,7 @@ def cliff_regime_summary(
         margin=dict(l=65, r=35, t=60, b=65),
         legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="right", x=1.0),
     )
-    
+
     return fig
 
 def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Template | str] = None) -> go.Figure:
@@ -974,7 +974,7 @@ def error_heatmaps(
 __all__ = [
     "manifold_complexity",
     "top_cliffs",
-    "cliff_regime_summary"
+    "cliff_regime_summary",
     "calibration_curves",
     "error_heatmaps",
 ]
