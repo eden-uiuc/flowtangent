@@ -71,7 +71,42 @@ def field(
 
 
 def field(*args: Any, **kwargs: Any) -> Any:
-    """Smart wrapper for `eqx.field` that automatically routes to `default` or `default_factory`."""
+    """Create an Equinox module field with automatic `default` vs. `default_factory` routing.
+
+    Wraps `equinox.field` to safely handle callables, JAX arrays, and scalar defaults
+    in dataclass-style Equinox modules without sharing mutable state or evaluating
+    arrays prematurely at class-definition time.
+
+    ### Usage Example
+    ```python
+    import equinox as eqx
+    import jax.numpy as jnp
+    import flowtangent as ft
+
+    class SectionSpec(eqx.Module):
+        chord: float = ft.field(1.0)
+        weights: jax.Array = ft.field(jnp.zeros(4))
+        history: list = ft.field(list)
+    ```
+
+    Args:
+        *args (Any): Up to two optional positional arguments `(initializer, as_func)`,
+            where `initializer` is a default value or zero-argument factory callable,
+            and `as_func` forces `initializer` to be stored literally as a value rather
+            than invoked as a factory.
+        **kwargs (Any): Keyword arguments forwarded to `equinox.field` (such as `default`,
+            `default_factory`, `init`, `kw_only`, `static`, or `converter`), plus optional
+            `as_func (bool)`.
+
+    Returns:
+        Any: Configured `dataclasses.Field` descriptor compatible with `equinox.Module`.
+
+    Raises:
+        TypeError: If more than 2 positional arguments are supplied.
+        ValueError: If an instantiated mutable container (`list`, `dict`, or `set`) is
+            passed directly instead of a factory class or callable.
+    """
+
     as_func: bool = kwargs.pop("as_func", False)
     if len(args) > 2:
         raise TypeError(f"field() takes at most 2 positional arguments ({len(args)} given)")
@@ -124,7 +159,32 @@ def static_field(
 
 
 def static_field(*args: Any, **kwargs: Any) -> Any:
-    """Alias for creating static fields in Equinox modules."""
+    """Create a compile-time static Equinox module field (`static=True`).
+
+    Marks metadata, hyperparameter flags, or non-JAX Python objects as static part
+    of the PyTree structure so JAX transformations (`jit`, `grad`, `vmap`) treat
+    changes to the field as recompilation triggers rather than traced array leaves.
+
+    ### Usage Example
+    ```python
+    import equinox as eqx
+    import flowtangent as ft
+
+    class SolverConfig(eqx.Module):
+        max_iter: int = ft.static_field(100)
+        scheme: str = ft.static_field("rk4")
+    ```
+
+    Args:
+        *args (Any): Optional `(initializer, as_func)` positional arguments forwarded
+            to :func:`field`.
+        **kwargs (Any): Keyword arguments forwarded to :func:`field` with `static=True`
+            enforced.
+
+    Returns:
+        Any: Static `dataclasses.Field` descriptor for an `equinox.Module`.
+    """
+
     return field(*args, static=True, **kwargs)
 
 
@@ -136,13 +196,65 @@ def method_field(
     kw_only: bool = True,
     **kwargs: Any,
 ) -> T:
-    """Alias for fields holding callables or classes without triggering factory evaluation."""
+    """Create a static Equinox field storing a callable or class literal without invoking it.
+
+    Combines `as_func=True` and `static=True` so activation functions, kernel classes,
+    or callback hooks passed as defaults are stored directly on the module instance
+    rather than mistaken for zero-argument `default_factory` constructors.
+
+    ### Usage Example
+    ```python
+    from typing import Callable
+    import equinox as eqx
+    import jax.nn as jnn
+    import flowtangent as ft
+
+    class LayerSpec(eqx.Module):
+        activation: Callable = ft.method_field(jnn.silu)
+    ```
+
+    Args:
+        default (T): Callable function, method, or class object to store as the default value.
+        init (bool): Include the field in the generated `__init__` signature. Defaults to `True`.
+        kw_only (bool): Mark the field keyword-only in `__init__`. Defaults to `True`.
+        **kwargs (Any): Additional keyword options forwarded to :func:`field`.
+
+    Returns:
+        T: Static `dataclasses.Field` descriptor typed as `T` for static type checkers.
+    """
+
     return field(default, as_func=True, static=True, **kwargs)
 
 
 # --- empty_array ---
 def empty_array(shape: tuple[int, ...] | int = 0, dtype: Any = float, **kwargs: Any) -> Any:
-    """Syntactic sugar for instantiating an empty JAX array field in an Equinox module."""
+    """Create a deferred empty JAX array field for an Equinox module.
+
+    Wraps `jnp.empty` inside a lazy factory closure so uninitialized array placeholders
+    allocate fresh buffers per module instance without executing JAX device allocation
+    at import time.
+
+    ### Usage Example
+    ```python
+    import equinox as eqx
+    import jax
+    import flowtangent as ft
+
+    class ContourBuffer(eqx.Module):
+        coordinates: jax.Array = ft.empty_array((0, 2))
+        camber: jax.Array = ft.empty_array()
+    ```
+
+    Args:
+        shape (tuple[int, ...] | int): Target array dimensions, or a single integer for
+            1D arrays. Defaults to `0` (producing shape `(0,)`).
+        dtype (Any): JAX/NumPy scalar data type for the allocated buffer. Defaults to `float`.
+        **kwargs (Any): Additional keyword arguments forwarded to :func:`field`.
+
+    Returns:
+        Any: Equinox-compatible `dataclasses.Field` descriptor backed by a `jnp.empty` factory.
+    """
+    
     resolved_shape = (shape,) if isinstance(shape, int) else shape
     return field(lambda: jnp.empty(resolved_shape, dtype=dtype), **kwargs)
 

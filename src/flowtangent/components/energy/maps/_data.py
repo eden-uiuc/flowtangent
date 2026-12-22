@@ -3,7 +3,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-# import pycycle.api as pyc
 from ....utils.io import _ft_root
 from ._classes import CompressorMap, TurbineMap
 

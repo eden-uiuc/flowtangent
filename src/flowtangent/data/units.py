@@ -125,8 +125,7 @@ hp = W / 745.7
 # UNIT STRING PARSER
 # ==============================================================================
 def parse(unit_string: str) -> float:
-    """
-    Evaluates a string of units and returns the float multiplier.
+    """Evaluates a string of units and returns the float multiplier.
 
     Example:
     ```python

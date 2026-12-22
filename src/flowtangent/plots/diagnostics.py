@@ -43,10 +43,11 @@ def _resolve_theme(theme: Optional[go.layout.Template | str]) -> go.layout.Templ
 
 def manifold_complexity(
     report: ManifoldComplexityReport,
+    feature_names: Sequence[str] | None = None,
     overlay: bool = True,
     theme: Optional[go.layout.Template | str] = None,
 ) -> go.Figure:
-    """Plot empirical variograms, local k-NN Lipschitz histograms, and optional 1D sweep C^2 curves."""
+    """Plot variograms, k-NN Lipschitz slopes, local tangent-plane R², directional sensitivity, and optional C² curves."""
     resolved_theme = _resolve_theme(theme)
 
     var_names = list(report.semivariance.keys())
@@ -54,25 +55,76 @@ def manifold_complexity(
         raise ValueError("ManifoldComplexityReport contains no target series.")
 
     has_c2 = report.sweep_c2 is not None and any(m.n_trajectories > 0 for m in report.sweep_c2.values())
-    n_cols = 3 if has_c2 else 2
+    has_plane = (
+        report.local_r2 is not None
+        and report.gradient_sensitivity is not None
+        and len(report.local_r2) > 0
+    )
     n_series = len(var_names)
-    n_rows = 1 if overlay else n_series
 
-    base_titles = ["Manifold Variogram", f"Local Lipschitz Gradients (k={report.k_neighbors})"]
-    if has_c2:
-        base_titles.append("Along-Sweep C² Smoothness & Chatter")
+    # Infer feature labels for directional gradient sensitivity bars
+    first_sens = next(iter(report.gradient_sensitivity.values())) if (has_plane and report.gradient_sensitivity) else None
+    dim = int(first_sens.shape[0]) if first_sens is not None else 0
+    feat_labels = (
+        list(feature_names)
+        if (feature_names is not None and len(feature_names) == dim)
+        else [f"z<sub>{j}</sub>" for j in range(dim)]
+    )
 
-    if overlay:
-        plot_titles = tuple(base_titles)
+    # Layout geometry:
+    # - overlay=True + has_plane: balanced 2x2 (or 2x3 with C^2) dashboard grid
+    # - overlay=False (or legacy report without local_r2): 1 row per target across active columns
+    use_two_row_grid = overlay and has_plane
+    if use_two_row_grid:
+        n_rows = 2
+        n_cols = 3 if has_c2 else 2
+        if has_c2:
+            plot_titles = (
+                "Manifold Variogram",
+                f"Local Lipschitz Gradients (k={report.k_neighbors})",
+                "Along-Sweep C² Smoothness & Chatter",
+                f"Local Tangent-Plane Fit R² (k={report.k_plane_neighbors})",
+                "Variance Standardized Directional Gradient Sensitivity (RMS)",
+                "",
+            )
+            specs = [
+                [{}, {}, {}],
+                [{}, {"colspan": 2}, None],
+            ]
+        else:
+            plot_titles = (
+                "Manifold Variogram",
+                f"Local Lipschitz Gradients (k={report.k_neighbors})",
+                f"Local Tangent-Plane Fit R² (k={report.k_plane_neighbors})",
+                "Directional Gradient Sensitivity (RMS)",
+            )
+            specs = [[{}, {}], [{}, {}]]
     else:
-        plot_titles = tuple(f"{name} — {t}" for name in var_names for t in base_titles)
+        base_titles = ["Manifold Variogram", f"Local Lipschitz Gradients (k={report.k_neighbors})"]
+        if has_plane:
+            base_titles.extend([
+                f"Local Tangent-Plane Fit R² (k={report.k_plane_neighbors})",
+                "Directional Gradient Sensitivity (RMS)",
+            ])
+        if has_c2:
+            base_titles.append("Along-Sweep C² Smoothness & Chatter")
+
+        n_cols = len(base_titles)
+        n_rows = 1 if overlay else n_series
+        specs = None
+        plot_titles = (
+            tuple(base_titles)
+            if overlay
+            else tuple(f"{name} — {t}" for name in var_names for t in base_titles)
+        )
 
     fig = make_subplots(
         rows=n_rows,
         cols=n_cols,
+        specs=specs,
         subplot_titles=plot_titles,
-        horizontal_spacing=0.075 if has_c2 else 0.10,
-        vertical_spacing=0.12 if n_rows > 1 else 0.0,
+        horizontal_spacing=0.075 if n_cols >= 3 else 0.10,
+        vertical_spacing=0.16 if use_two_row_grid else (0.12 if n_rows > 1 else 0.0),
     )
 
     shared_clip = max(float(np.percentile(report.lipschitz_values[n], 99.0)) for n in var_names)
@@ -80,15 +132,72 @@ def manifold_complexity(
     font_color = resolved_theme.layout.font.color or "#333333"
     colorway = resolved_theme.layout.colorway or pio.templates["plotly"].layout.colorway
 
+    def _add_histogram_trace(
+        values: np.ndarray,
+        edges: np.ndarray,
+        row_i: int,
+        col_i: int,
+        trace_name: str,
+         hex_or_color: str,
+    ) -> None:
+        """Uses step-filled polygons when overlay+bars coexist so layout.barmode='group' doesn't split histograms."""
+        if overlay and has_plane and n_series > 1:
+            counts, _ = np.histogram(values, bins=edges)
+            # Build crisp step-histogram coordinates (x0, x0, x1, x1, ...)
+            x_step = np.repeat(edges, 2)
+            y_step = np.concatenate(([0], np.repeat(counts, 2), [0]))
+            fig.add_trace(
+                go.Scatter(
+                    x=x_step,
+                    y=y_step,
+                    mode="lines",
+                    fill="tozeroy",
+                    name=trace_name,
+                    legendgroup=trace_name,
+                    showlegend=False,
+                    opacity=0.55,
+                    line=dict(color=hex_or_color, width=1.5),
+                ),
+                row=row_i,
+                col=col_i,
+            )
+        else:
+            fig.add_trace(
+                go.Histogram(
+                    x=values,
+                    xbins=dict(start=float(edges[0]), end=float(edges[-1]), size=float(edges[1] - edges[0])),
+                    name=trace_name,
+                    legendgroup=trace_name,
+                    showlegend=False,
+                    opacity=0.55 if (overlay and n_series > 1) else 0.80,
+                    marker=dict(color=hex_or_color, line=dict(color=hex_or_color, width=1)),
+                ),
+                row=row_i,
+                col=col_i,
+            )
+
     for idx, name in enumerate(var_names):
-        row = 1 if overlay else idx + 1
+        base_row = 1 if overlay else idx + 1
         color = colorway[idx % len(colorway)]
         symbol = marker_set[idx % len(marker_set)]
+        line_c = color if (overlay and n_series > 1) else font_color
+        y_anchor = 0.96 - (0.12 * (idx % 5)) if (overlay and n_series > 1) else 0.95
 
-        # --- Col 1: Empirical Variogram ---
+        # Resolve (row, col) coordinates for each panel
+        vario_rc = (base_row, 1)
+        lip_rc = (base_row, 2)
+        if use_two_row_grid:
+            r2_rc = (2, 1)
+            sens_rc = (2, 2)
+            c2_rc = (1, 3)
+        else:
+            r2_rc = (base_row, 3)
+            sens_rc = (base_row, 4)
+            c2_rc = (base_row, 5 if has_plane else 3)
+
+        # --- Panel 1: Empirical Variogram ---
         gamma = report.semivariance[name]
         valid_bins = ~np.isnan(gamma)
-
         fig.add_trace(
             go.Scatter(
                 x=report.bin_centers[valid_bins],
@@ -100,48 +209,40 @@ def manifold_complexity(
                 marker=dict(size=6, color=color, symbol=symbol),
                 line=dict(width=2, color=color),
             ),
-            row=row,
-            col=1,
+            row=vario_rc[0],
+            col=vario_rc[1],
         )
 
-        # --- Col 2: Local Lipschitz Gradient Histogram ---
+        # --- Panel 2: Local Lipschitz Gradient Histogram ---
         raw_lip = report.lipschitz_values[name]
         clip_val = shared_clip if overlay else max(float(np.percentile(raw_lip, 99.0)), 1e-12)
-        bin_size = clip_val / report.n_bins
-
-        fig.add_trace(
-            go.Histogram(
-                x=np.clip(raw_lip, a_min=0.0, a_max=clip_val),
-                xbins=dict(start=0.0, end=clip_val, size=bin_size),
-                name=name,
-                legendgroup=name,
-                showlegend=False,
-                opacity=0.55 if (overlay and n_series > 1) else 0.80,
-                marker=dict(color=color, line=dict(color=color, width=1)),
-            ),
-            row=row,
-            col=2,
+        lip_edges = np.linspace(0.0, clip_val, report.n_bins + 1)
+        _add_histogram_trace(
+            np.clip(raw_lip, a_min=0.0, a_max=clip_val),
+            lip_edges,
+            lip_rc[0],
+            lip_rc[1],
+            name,
+            color,
         )
 
         p95_lip = report.lipschitz_p95[name]
-        y_anchor = 0.96 - (0.12 * (idx % 5)) if (overlay and n_series > 1) else 0.95
-        label_prefix = f"{name} P95" if (overlay and n_series > 1) else "95th Pctl"
-        line_c = color if (overlay and n_series > 1) else font_color
-
+        lip_label = f"{name} P95: {p95_lip:.2f}" if (overlay and n_series > 1) else f"95th Pctl: {p95_lip:.2f}"
         fig.add_vline(
             x=p95_lip,
             line_dash="dash",
             line_color=line_c,
             line_width=2,
-            row=row,
-            col=2,  # type: ignore
+            row=lip_rc[0],
+            col=lip_rc[1],  # type: ignore
         )
+        lip_sub = fig.get_subplot(lip_rc[0], lip_rc[1])
         fig.add_annotation(
             x=p95_lip,
             y=y_anchor,
-            xref=fig.get_subplot(row, 2).xaxis.plotly_name.replace("axis", ""),  # type: ignore
-            yref=f"{fig.get_subplot(row, 2).yaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
-            text=f"{label_prefix}: {p95_lip:.2f}",
+            xref=lip_sub.xaxis.plotly_name.replace("axis", ""),  # type: ignore
+            yref=f"{lip_sub.yaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
+            text=lip_label,
             showarrow=False,
             xanchor="left",
             xshift=6,
@@ -149,7 +250,76 @@ def manifold_complexity(
             bgcolor="rgba(255,255,255,0.0)",
         )
 
-        # --- Col 3: Along-Sweep C^2 Penalized Spline & Odd-Even Floor ---
+        # --- Panels 3 & 4: Local Hyperplane R^2 & Directional Gradient Sensitivity ---
+        if has_plane and report.local_r2 is not None and report.gradient_sensitivity is not None:
+            r2_vals = np.clip(report.local_r2[name], 0.0, 1.0)
+            r2_edges = np.linspace(0.0, 1.0, min(report.n_bins, 40) + 1)
+            _add_histogram_trace(r2_vals, r2_edges, r2_rc[0], r2_rc[1], name, color)
+
+            if report.local_r2_p05 is not None and name in report.local_r2_p05:
+                p05_r2 = report.local_r2_p05[name]
+                r2_label = f"{name} P05: {p05_r2:.2f}" if (overlay and n_series > 1) else f"5th Pctl: {p05_r2:.2f}"
+                fig.add_vline(
+                    x=p05_r2,
+                    line_dash="dash",
+                    line_color=line_c,
+                    line_width=2,
+                    row=r2_rc[0],
+                    col=r2_rc[1],  # type: ignore
+                )
+                r2_sub = fig.get_subplot(r2_rc[0], r2_rc[1])
+                fig.add_annotation(
+                    x=p05_r2,
+                    y=y_anchor,
+                    xref=r2_sub.xaxis.plotly_name.replace("axis", ""),  # type: ignore
+                    yref=f"{r2_sub.yaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
+                    text=r2_label,
+                    showarrow=False,
+                    xanchor="right" if p05_r2 > 0.72 else "left",
+                    xshift=-6 if p05_r2 > 0.72 else 6,
+                    font=dict(size=11, color=line_c),
+                    bgcolor="rgba(255,255,255,0.0)",
+                )
+
+            sens = report.gradient_sensitivity[name]
+            aniso = report.anisotropy_ratio.get(name, float("nan")) if report.anisotropy_ratio else float("nan")
+            fig.add_trace(
+                go.Bar(
+                    x=feat_labels,
+                    y=sens,
+                    name=f"{name} (κ={aniso:.1f})" if not np.isnan(aniso) else name,
+                    legendgroup=name,
+                    showlegend=False,
+                    opacity=0.85,
+                    marker=dict(color=color, line=dict(color=font_color, width=0.5)),
+                    hovertemplate=(
+                        f"<b>{name}</b> (Anisotropy σ₁/σ_med = {aniso:.2f})<br>"
+                        "Coordinate: %{x}<br>"
+                        "Normalized RMS ∂y/∂z: %{y:.3f}<extra></extra>"
+                    ),
+                ),
+                row=sens_rc[0],
+                col=sens_rc[1],
+            )
+            if not np.isnan(aniso):
+                sens_sub = fig.get_subplot(sens_rc[0], sens_rc[1])
+                fig.add_annotation(
+                    x=0.98,
+                    y=y_anchor,
+                    xref=f"{sens_sub.xaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
+                    yref=f"{sens_sub.yaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
+                    text=(
+                        f"{name} σ₁/σ<sub>med</sub>: {aniso:.2f}×"
+                        if (overlay and n_series > 1)
+                        else f"Anisotropy σ₁/σ<sub>med</sub>: {aniso:.2f}×"
+                    ),
+                    showarrow=False,
+                    xanchor="right",
+                    font=dict(size=11, color=line_c),
+                    bgcolor="rgba(255,255,255,0.0)",
+                )
+
+        # --- Optional Panel: Along-Sweep C^2 Penalized Spline & Odd-Even Floor ---
         if has_c2 and report.sweep_c2 is not None and name in report.sweep_c2:
             c2 = report.sweep_c2[name]
             lams = np.array(sorted(c2.smoothing_mae.keys()), dtype=float)
@@ -177,8 +347,8 @@ def manifold_complexity(
                         "95th Pctl |f''|: %{customdata[1]:.3g}<extra></extra>"
                     ),
                 ),
-                row=row,
-                col=3,
+                row=c2_rc[0],
+                col=c2_rc[1],
             )
 
             if c2.odd_even_mae is not None:
@@ -192,14 +362,15 @@ def manifold_complexity(
                     line_dash="dot",
                     line_color=line_c,
                     line_width=1.8,
-                    row=row,
-                    col=3,  # type: ignore
+                    row=c2_rc[0],
+                    col=c2_rc[1],  # type: ignore
                 )
+                c2_sub = fig.get_subplot(c2_rc[0], c2_rc[1])
                 fig.add_annotation(
                     x=0.03,
                     y=c2.odd_even_mae,
-                    xref=f"{fig.get_subplot(row, 3).xaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
-                    yref=fig.get_subplot(row, 3).yaxis.plotly_name.replace("axis", ""),  # type: ignore
+                    xref=f"{c2_sub.xaxis.plotly_name.replace('axis', '')} domain",  # type: ignore
+                    yref=c2_sub.yaxis.plotly_name.replace("axis", ""),  # type: ignore
                     text=oe_label,
                     showarrow=False,
                     xanchor="left",
@@ -209,38 +380,44 @@ def manifold_complexity(
                     bgcolor="rgba(255,255,255,0.0)",
                 )
 
-    for r in range(1, n_rows + 1):
-        fig.update_xaxes(
-            title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>",
-            row=r,
-            col=1,
-        )
+    # Axis titles across active panel coordinates
+    active_rows = [1] if use_two_row_grid else list(range(1, n_rows + 1))
+    for r in active_rows:
+        fig.update_xaxes(title_text="Latent Distance ‖<i>Z<sub>i</sub></i> − <i>Z<sub>j</sub></i>‖<sub>2</sub>", row=r, col=1)
         fig.update_yaxes(title_text="Semivariance", row=r, col=1)
-        fig.update_xaxes(
-            title_text="Local Gradient |Δ<i>y</i>| / ‖Δ<i>Z</i>‖<sub>2</sub>",
-            row=r,
-            col=2,
-        )
+        fig.update_xaxes(title_text="Local Gradient |Δ<i>y</i>| / ‖Δ<i>Z</i>‖<sub>2</sub>", row=r, col=2)
         fig.update_yaxes(title_text="Frequency", row=r, col=2)
+
+        if has_plane:
+            r2_r, r2_c = (2, 1) if use_two_row_grid else (r, 3)
+            s_r, s_c = (2, 2) if use_two_row_grid else (r, 4)
+            fig.update_xaxes(title_text="Local Linear Fit <i>R</i>²<sub>loc</sub>", range=[-0.02, 1.02], row=r2_r, col=r2_c)
+            fig.update_yaxes(title_text="Frequency", row=r2_r, col=r2_c)
+            fig.update_xaxes(title_text="Coordinate", row=s_r, col=s_c)
+            fig.update_yaxes(title_text="Normalized RMS |∂<i>y</i>/∂<i>z<sub>d</sub></i>|", row=s_r, col=s_c)
+
         if has_c2:
-            fig.update_xaxes(
-                title_text="C² Roughness Penalty λ",
-                type="log",
-                row=r,
-                col=3,
-            )
-            fig.update_yaxes(title_text="Along-Sweep MAE", row=r, col=3)
+            c2_r, c2_c = (1, 3) if use_two_row_grid else (r, 5 if has_plane else 3)
+            fig.update_xaxes(title_text="C² Roughness Penalty λ", type="log", row=c2_r, col=c2_c)
+            fig.update_yaxes(title_text="Along-Sweep MAE", row=c2_r, col=c2_c)
+
+    if use_two_row_grid:
+        fig_width = 1480 if has_c2 else 1100
+        fig_height = 840
+    else:
+        fig_width = min(460 * n_cols, 1950)
+        fig_height = 430 * n_rows
 
     fig.update_layout(
         template=resolved_theme,
-        barmode="overlay" if overlay else "relative",
-        height=430 * n_rows,
-        width=1480 if has_c2 else 1050,
-        margin=dict(l=65, r=40, t=70, b=60),
+        barmode="group" if (overlay and has_plane and n_series > 1) else ("overlay" if overlay else "relative"),
+        height=fig_height,
+        width=fig_width,
+        margin=dict(l=65, r=40, t=75, b=60),
         legend=dict(
             orientation="h",
             yanchor="bottom",
-            y=1.06,
+            y=1.04 if use_two_row_grid else 1.06,
             xanchor="right",
             x=1.0,
             bgcolor="rgba(255,255,255,0.0)",
@@ -248,28 +425,63 @@ def manifold_complexity(
     )
     return fig
 
-
 def top_cliffs(
     report: CliffReport,
     target_name: str | None = None,
     feature_names: Sequence[str] | None = None,
+    projection_dims: tuple[int, int] | None = None,
+    summary_row: bool = True,
     theme: Optional[go.layout.Template | str] = None,
 ) -> go.Figure:
-    """Plot the steepest cliff pairs: latent coordinates (left) + signed step Δz (right)."""
+    """Plot cliff pool directional/spatial geometry (optional Row 1) and steepest individual cliff pairs."""
     if not report.cliffs:
         raise ValueError("CliffReport is empty.")
 
     resolved_theme = _resolve_theme(theme)
     t_name = target_name if target_name is not None else next(iter(report.cliffs))
     pairs = report.cliffs[t_name]
-    n_rows = len(pairs)
-    if n_rows == 0:
+    if len(pairs) == 0:
         raise ValueError(f"No cliffs recorded for target '{t_name}'.")
 
     dim = pairs[0].z_a.shape[0]
-    feat_labels = list(feature_names) if feature_names is not None else [f"z_{j}" for j in range(dim)]
+    feat_labels = (
+        list(feature_names)
+        if (feature_names is not None and len(feature_names) == dim)
+        else [f"z_{j}" for j in range(dim)]
+    )
 
-    subplot_titles = []
+    geom = report.geometry.get(t_name) if (summary_row and report.geometry is not None) else None
+    has_geom_row = geom is not None
+    row_offset = 1 if has_geom_row else 0
+    n_rows = len(pairs) + row_offset
+
+    # Pick 2D projection axes for cliff midpoint regime map (defaults to top-2 cliff alignment coordinates)
+    if geom is not None:
+        if projection_dims is not None and dim >= 2:
+            d0, d1 = projection_dims
+        elif dim >= 2:
+            top2 = np.argsort(geom.direction_alignment)[::-1][:2]
+            d0, d1 = int(top2[0]), int(top2[1])
+        else:
+            d0, d1 = 0, 0
+
+    subplot_titles: list[str] = []
+    if geom is not None:
+        geom_meta = (
+            f"Collinearity={geom.collinearity:.2f}, "
+            f"Spatial Clustering={geom.spatial_clustering_ratio:.2f}× random "
+            f"(n={len(geom.midpoints)} unique midpoints)"
+        )
+        proj_subtitle = (
+            f"{feat_labels[d0]} vs {feat_labels[d1]} (top-2 cliff coordinates)"
+            if dim >= 2
+            else f"1D Midpoint Distribution ({feat_labels[0]})"
+        )
+        subplot_titles.extend([
+            f"Cliff Pool Directional Jump Energy E[u<sub>d</sub>²]<br><sup>{geom_meta}</sup>",
+            f"Cliff Midpoint Regime Map<br><sup>{proj_subtitle}</sup>",
+        ])
+
     for i, p in enumerate(pairs):
         summary = (
             f"Cliff {i + 1} (rows {p.idx_a} vs {p.idx_b}) — "
@@ -283,14 +495,81 @@ def top_cliffs(
         column_widths=[0.55, 0.45],
         subplot_titles=subplot_titles,
         horizontal_spacing=0.09,
-        vertical_spacing=0.14 if n_rows > 1 else 0.0,
+        vertical_spacing=min(0.14, 0.42 / max(n_rows - 1, 1)) if n_rows > 1 else 0.0,
     )
 
     color_a = resolved_theme.layout.font.color or "#111111"
-    color_b, color_step = "#D55E00", "#0072B2"
+    color_b, color_step, color_pool = "#D55E00", "#0072B2", "#009E73"
 
+    # --- Optional Row 1: Pool-Level Cliff Direction & 2D Regime Localization ---
+    if geom is not None:
+        custom_pnorm = geom.principal_normal[:, None]
+        fig.add_trace(
+            go.Bar(
+                x=feat_labels,
+                y=geom.direction_alignment,
+                name="Pool E[u²]",
+                showlegend=False,
+                customdata=custom_pnorm,
+                marker=dict(color=color_pool, line=dict(color=color_a, width=0.6)),
+                hovertemplate=(
+                    "Coordinate: %{x}<br>"
+                    "Jump Energy Share E[u²]: %{y:.1%}<br>"
+                    "Principal Normal v₁: %{customdata[0]:+.3f}<extra></extra>"
+                ),
+            ),
+            row=1,
+            col=1,
+        )
+        fig.update_yaxes(title_text="Energy Fraction E[u<sub>d</sub>²]", range=[0.0, 1.05], row=1, col=1)
+
+        mids = geom.midpoints
+        y_proj_pool = mids[:, d1] if dim >= 2 else np.zeros(len(mids))
+        fig.add_trace(
+            go.Scatter(
+                x=mids[:, d0],
+                y=y_proj_pool,
+                mode="markers",
+                name="Cliff Pool Midpoints",
+                showlegend=True,
+                marker=dict(size=6.5, color=color_pool, opacity=0.55),
+                hovertemplate=(
+                    f"{feat_labels[d0]}: %{{x:.3g}}<br>"
+                    f"{feat_labels[d1] if dim >= 2 else '0'}: %{{y:.3g}}<extra>Pool Midpoint</extra>"
+                ),
+            ),
+            row=1,
+            col=2,
+        )
+
+        # Overlay the individual top_n worst cliff midpoints as numbered stars so rows below tie directly to the map!
+        top_mids = np.array([0.5 * (p.z_a + p.z_b) for p in pairs])
+        top_y_proj = top_mids[:, d1] if dim >= 2 else np.zeros(len(pairs))
+        fig.add_trace(
+            go.Scatter(
+                x=top_mids[:, d0],
+                y=top_y_proj,
+                mode="markers+text",
+                text=[f"#{i + 1}" for i in range(len(pairs))],
+                textposition="top center",
+                name=f"Top {len(pairs)} Cliffs",
+                showlegend=True,
+                marker=dict(size=11, color=color_b, symbol="star", line=dict(color=color_a, width=0.8)),
+                hovertemplate=(
+                    "<b>Cliff %{text}</b><br>"
+                    f"{feat_labels[d0]}: %{{x:.3g}}<br>"
+                    f"{feat_labels[d1] if dim >= 2 else '0'}: %{{y:.3g}}<extra></extra>"
+                ),
+            ),
+            row=1,
+            col=2,
+        )
+        fig.update_xaxes(title_text=feat_labels[d0], row=1, col=2)
+        fig.update_yaxes(title_text=feat_labels[d1] if dim >= 2 else "", row=1, col=2)
+
+    # --- Pair Inspection Rows ---
     for idx, pair in enumerate(pairs):
-        row = idx + 1
+        row = idx + 1 + row_offset
         show_leg = idx == 0
 
         fig.add_trace(
@@ -341,13 +620,145 @@ def top_cliffs(
     fig.update_layout(
         template=resolved_theme,
         title=dict(text=f"Top Secant Gradient Cliffs — {t_name}", x=0.5),
-        height=330 * n_rows,
-        width=1100,
-        margin=dict(l=60, r=40, t=90, b=60),
-        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="right", x=1.0),
+        height=340 * n_rows,
+        width=1150,
+        margin=dict(l=60, r=40, t=95, b=60),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
     )
     return fig
 
+def cliff_regime_summary(
+    report: CliffReport,
+    targets: Sequence[str] = ("CL", "log10_CD", "CM"),
+    feature_names: Sequence[str] | None = None,
+    projection_dims: tuple[int, int] | None = None,
+) -> go.Figure:
+    """Builds a compact 3x2 main-text Figure 5 combining Row 1 cliff pool geometry across all targets."""
+    if report.geometry is None:
+        raise ValueError("CliffReport.geometry is empty; run find_top_cliffs with cliff_pool_size > 0.")
+
+    active_targets = [t for t in targets if t in report.geometry and t in report.cliffs]
+    n_rows = len(active_targets)
+    first_pairs = report.cliffs[active_targets[0]]
+    dim = first_pairs[0].z_a.shape[0]
+    feat_labels = (
+        list(feature_names)
+        if (feature_names is not None and len(feature_names) == dim)
+        else [f"z_{j}" for j in range(dim)]
+    )
+
+    subplot_titles: list[str] = []
+    proj_axes_per_row: list[tuple[int, int]] = []
+    for t_name in active_targets:
+        geom = report.geometry[t_name]
+        if projection_dims is not None and dim >= 2:
+            d0, d1 = projection_dims
+        else:
+            top2 = np.argsort(geom.direction_alignment)[::-1][:2]
+            d0, d1 = int(top2[0]), int(top2[1])
+        proj_axes_per_row.append((d0, d1))
+
+        meta = (
+            f"Collinearity={geom.collinearity:.2f}, "
+            f"Cluster={geom.spatial_clustering_ratio:.2f}× random (n={len(geom.midpoints)})"
+        )
+        subplot_titles.extend([
+            f"{t_name} — Pool Jump Energy E[u<sub>d</sub>²]<br><sup>{meta}</sup>",
+            f"{t_name} — Cliff Midpoint Regime Map ({feat_labels[d0]} vs. {feat_labels[d1]})",
+        ])
+
+    fig = make_subplots(
+        rows=n_rows,
+        cols=2,
+        column_widths=[0.56, 0.44],
+        subplot_titles=subplot_titles,
+        horizontal_spacing=0.10,
+        vertical_spacing=0.13 if n_rows > 1 else 0.0,
+    )
+
+    color_a, color_b, color_pool = "#111111", "#D55E00", "#009E73"
+
+    for r_idx, t_name in enumerate(active_targets):
+        row = r_idx + 1
+        geom = report.geometry[t_name]
+        pairs = report.cliffs[t_name]
+        d0, d1 = proj_axes_per_row[r_idx]
+        show_leg = r_idx == 0
+
+        fig.add_trace(
+            go.Bar(
+                x=feat_labels,
+                y=geom.direction_alignment,
+                name="Pool E[u²]",
+                showlegend=False,
+                marker=dict(color=color_pool, line=dict(color=color_a, width=0.6)),
+            ),
+            row=row,
+            col=1,
+        )
+        fig.update_yaxes(title_text="Energy Share", range=[0.0, 1.05], row=row, col=1)
+        if row == n_rows:
+            fig.update_xaxes(tickangle=-40, row=row, col=1)
+
+        mids = geom.midpoints
+        fig.add_trace(
+            go.Scatter(
+                x=mids[:, d0],
+                y=mids[:, d1],
+                mode="markers",
+                name="Cliff Pool Midpoints",
+                legendgroup="pool",
+                showlegend=show_leg,
+                marker=dict(size=6, color=color_pool, opacity=0.55),
+            ),
+            row=row,
+            col=2,
+        )
+
+        top_mids = np.array([0.5 * (p.z_a + p.z_b) for p in pairs])
+        fig.add_trace(
+            go.Scatter(
+                x=top_mids[:, d0],
+                y=top_mids[:, d1],
+                mode="markers+text",
+                text=[f"#{i + 1}" for i in range(len(pairs))],
+                textposition="top center",
+                name=f"Top {len(pairs)} Steepest Cliffs",
+                legendgroup="stars",
+                showlegend=show_leg,
+                marker=dict(size=10, color=color_b, symbol="star", line=dict(color=color_a, width=0.8)),
+            ),
+            row=row,
+            col=2,
+        )
+        fig.update_xaxes(title_text=feat_labels[d0], row=row, col=2)
+        fig.update_yaxes(title_text=feat_labels[d1], row=row, col=2)
+
+    # Bold lowercase Nature panel labels (a..f)
+    tags = "abcdef"
+    row_ys = [1.05, 0.67, 0.29][:n_rows]
+    for r_i, py in enumerate(row_ys):
+        for c_i, px in enumerate([-0.06, 0.53]):
+            fig.add_annotation(
+                x=px,
+                y=py,
+                xref="paper",
+                yref="paper",
+                text=f"<b>{tags[2 * r_i + c_i]}</b>",
+                showarrow=False,
+                font=dict(family="Arial, Helvetica, sans-serif", size=13, color="#000000"),
+            )
+
+    fig.update_layout(
+        template="plotly_white",
+        width=1100,
+        height=295 * n_rows,
+        font=dict(family="Arial, Helvetica, sans-serif", size=10.5, color="#111111"),
+        margin=dict(l=65, r=35, t=60, b=65),
+        legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="right", x=1.0),
+    )
+    
+    return fig
 
 def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Template | str] = None) -> go.Figure:
     """Plot reliability diagrams with shaded miscalibration area for probabilistic outputs."""
@@ -415,7 +826,6 @@ def calibration_curves(report: CalibrationReport, theme: Optional[go.layout.Temp
         margin=dict(l=60, r=40, t=75, b=60),
     )
     return fig
-
 
 def error_heatmaps(
     report: SlicingReport,
@@ -564,6 +974,7 @@ def error_heatmaps(
 __all__ = [
     "manifold_complexity",
     "top_cliffs",
+    "cliff_regime_summary"
     "calibration_curves",
     "error_heatmaps",
 ]

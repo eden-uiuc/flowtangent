@@ -25,6 +25,59 @@ from ...plots import airfoil as plot_airfoil
 
 @total_ordering
 class Airfoil(Component):
+    r"""Represent and construct 2D airfoil sections on cosine-spaced chord grids.
+
+    Subclasses ``Component`` to carry airfoil thickness, camber, and surface-contour
+    arrays for aerodynamic analysis, parameterization, and downstream MDO workflows.
+    Supports JIT-compiled NACA 4- and 5-digit generation as well as Selig/Lednicer
+    file ingestion with deterministic surface interpolation and smoothing.
+
+    ### Mathematical Formulation
+    Chordwise evaluation points use a cosine spacing in $[0, 1]$ from $\theta \in [0, \pi]$:
+
+    $$x_j = \frac{1}{2}\left(1 - \cos\theta_j\right), \quad j = 0, \dots, n_{\mathrm{pts}} - 1$$
+
+    NACA 4-digit thickness uses the standard polynomial distribution:
+
+    $$y_t(x) = 5t\left(0.2969\sqrt{x} - 0.1260x - 0.3516x^2 + 0.2843x^3 - 0.1015x^4\right)$$
+
+    Camber and thickness assemble into surface coordinates and section descriptors:
+
+    $$y_{\mathrm{up}} = y_c + y_t, \quad y_{\mathrm{lo}} = y_c - y_t, \quad y_c = \frac{1}{2}(y_{\mathrm{up}} + y_{\mathrm{lo}})$$
+
+    ### Process Architecture
+    1. **Source resolution:** Construct analytic NACA 4/5 surfaces via JIT kernels or parse Selig/Lednicer ``.dat`` files.
+    2. **Topology normalization:** Partition and sort upper/lower contours around the leading edge, optionally removing trailing-edge hooks on imported files.
+    3. **Resampling & cleanup:** Interpolate onto a cosine-spaced grid, apply third-derivative-gated smoothing on file imports, and enforce non-crossing upper/lower bounds.
+    4. **Loop assembly:** Concatenate trailing-edge-to-leading-edge-to-trailing-edge coordinates for plotting and downstream consumers.
+
+    ### Usage Example
+    ```python
+    import flowtangent as ft
+
+    foil = ft.Airfoil.from_naca("2412", n_pts=128)
+    _ = foil.x_upper.shape
+    ```
+
+    Attributes:
+        source_file (Optional[str | Path]): Source ``.dat`` path when loaded from disk, otherwise ``None``.
+        thickness_to_chord (float): Recorded thickness-to-chord ratio; defaults to ``0.0``.
+        max_thickness (float): Maximum surface thickness $y_{\mathrm{up}} - y_{\mathrm{lo}}$; defaults to ``0.0``.
+        wedge_angle (float): Trailing-edge or section wedge angle metadata; defaults to ``0.0``.
+        raw_coordinates (Optional[jax.Array]): Unresampled input coordinates from file import, shape ``(M, 2)`` or ``None``.
+        coordinates (jax.Array): Closed Selig-ordered contour ``(x_loop, y_loop)``, shape ``(2 * n_pts - 1, 2)``.
+        camber (jax.Array): Mean camber line $(y_{\mathrm{up}} + y_{\mathrm{lo}}) / 2$, 1D array of shape ``(n_pts,)``.
+        x_coordinates (jax.Array): Closed loop chordwise coordinates, 1D array of shape ``(2 * n_pts - 1,)``.
+        y_coordinates (jax.Array): Closed loop vertical coordinates, 1D array of shape ``(2 * n_pts - 1,)``.
+        x_upper (jax.Array): Upper-surface chordwise coordinates, 1D array of shape ``(n_pts,)``.
+        x_lower (jax.Array): Lower-surface chordwise coordinates, 1D array of shape ``(n_pts,)``.
+        y_upper (jax.Array): Upper-surface vertical coordinates, 1D array of shape ``(n_pts,)``.
+        y_lower (jax.Array): Lower-surface vertical coordinates, 1D array of shape ``(n_pts,)``.
+
+    References:
+        1. Abbott, I. H. & von Doenhoff, A. E. (1959). *Theory of Wing Sections*. Dover Publications.
+    """
+
     source_file: Optional[str | Path] = None
 
     thickness_to_chord: float = 0.0
@@ -47,6 +100,32 @@ class Airfoil(Component):
     @staticmethod
     @jax.jit(static_argnames=["n_points"])
     def _naca_4_math(m: float, p: float, t: float, n_points: int = 128):
+        r"""Evaluate NACA 4-digit camber and thickness distributions on a cosine grid.
+
+        Uses a small positive floor on ``p`` inside ``jnp.where`` guards so JIT compilation
+        avoids division-by-zero ``NaN``s on symmetric sections.
+
+        ### Mathematical Formulation
+        $$y_c(x) = \begin{cases} \frac{m}{p^2}(2px - x^2), & x \le p \\ \frac{m}{(1 - p)^2}\left((1 - 2p) + 2px - x^2\right), & x > p \end{cases}$$
+
+        ### Usage Example
+        ```python
+        x, y_up, y_lo = ft.Airfoil._naca_4_math(0.02, 0.4, 0.12, n_points=128)
+        ```
+
+        Args:
+            m (float): Maximum camber as a fraction of chord.
+            p (float): Chordwise position of maximum camber as a fraction of chord.
+            t (float): Maximum thickness as a fraction of chord.
+            n_points (int): Number of cosine-spaced chord stations. Defaults to ``128``.
+
+        Returns:
+            tuple[jax.Array, jax.Array, jax.Array]: Tuple ``(x, y_upper, y_lower)``, each a 1D array of shape ``(n_points,)``.
+
+        References:
+            1. Abbott, I. H. & von Doenhoff, A. E. (1959). *Theory of Wing Sections*. Dover Publications.
+        """
+
         theta = jnp.linspace(0, jnp.pi, n_points)
         x = 0.5 * (1 - jnp.cos(theta))
 
@@ -66,11 +145,31 @@ class Airfoil(Component):
     @staticmethod
     @jax.jit(static_argnames=["n_points"])
     def _naca_5_math(design_cl: float, p_idx: int, q_val: int, t: float, n_points: int = 128):
-        """
-        design_cl: First digit * 0.15 (e.g., '2' -> 0.3)
-        p_idx: Second digit (1 through 5, e.g., '3' -> 3)
-        q_val: Third digit (0 for normal, 1 for reflexed)
-        t: Last two digits / 100 (e.g., '12' -> 0.12).
+        r"""Evaluate NACA 5-digit normal or reflexed camber and thickness distributions.
+
+        Selects tabular constants indexed by ``p_idx`` and ``q_val`` using JAX masking
+        so the kernel remains JIT-compatible across normal and reflexed sections.
+
+        ### Mathematical Formulation
+        $$y_c(x) = \frac{C_{L,\mathrm{des}}}{0.3}\, \tilde{y}_c(x; p, q), \quad y_{\mathrm{up/lo}} = y_c \pm y_t$$
+
+        ### Usage Example
+        ```python
+        x, y_up, y_lo = ft.Airfoil._naca_5_math(0.3, 3, 0, 0.12, n_points=128)
+        ```
+
+        Args:
+            design_cl (float): Design lift coefficient scaling factor (first digit times ``0.15``).
+            p_idx (int): Camber-position index in ``1..5`` (second digit).
+            q_val (int): Camber-line flag, ``0`` for normal and ``1`` for reflexed (third digit).
+            t (float): Maximum thickness as a fraction of chord (last two digits divided by ``100``).
+            n_points (int): Number of cosine-spaced chord stations. Defaults to ``128``.
+
+        Returns:
+            tuple[jax.Array, jax.Array, jax.Array]: Tuple ``(x, y_upper, y_lower)``, each a 1D array of shape ``(n_points,)``.
+
+        References:
+            1. Abbott, I. H. & von Doenhoff, A. E. (1959). *Theory of Wing Sections*. Dover Publications.
         """
         theta = jnp.linspace(0, jnp.pi, n_points)
         x = 0.5 * (1 - jnp.cos(theta))
@@ -129,7 +228,19 @@ class Airfoil(Component):
     @staticmethod
     @jax.jit(static_argnames=["n_points"])
     def _interpolate_surface(points: jax.Array, n_points: int = 128):
-        """Assumes Selig Format for sorting."""
+        """Resample a Selig-ordered airfoil contour onto a cosine grid under JIT.
+
+        Splits points around the minimum-``x`` leading edge, sorts each surface with
+        tiny monotonic tie-breakers, and linearly interpolates onto ``x_grid``.
+
+        Args:
+            points (jax.Array): Selig-ordered contour coordinates, 2D array of shape ``(N, 2)``.
+            n_points (int): Number of cosine-spaced chord stations. Defaults to ``128``.
+
+        Returns:
+            tuple[jax.Array, jax.Array, jax.Array]: Tuple ``(x_grid, y_upper_interp, y_lower_interp)``,
+                each a 1D array of shape ``(n_points,)``.
+        """
         N = points.shape[0]
         idx = jnp.arange(N)
 
@@ -170,9 +281,20 @@ class Airfoil(Component):
 
     @staticmethod
     def _laplacian_smoothing(x, y, le_buffer=10, threshold_multiplier=3.0, max_passes=5):
-        """
-        Detects and smooths high-frequency facets caused by linear interpolation.
-        Uses the 3rd derivative to isolate numerical artifacts from physical geometry.
+        """Smooth localized third-derivative spikes on resampled airfoil surfaces.
+
+        Uses a distance-weighted neighbor replacement for interior nodes exceeding a
+        robust median-plus-scale jerk threshold while keeping leading-edge buffers intact.
+
+        Args:
+            x (np.ndarray | jax.Array): Chordwise coordinates, 1D array.
+            y (np.ndarray | jax.Array): Surface vertical coordinates, 1D array matching ``x``.
+            le_buffer (int): Number of leading-edge stations excluded from thresholding. Defaults to ``10``.
+            threshold_multiplier (float): Standard-deviation multiplier above median jerk. Defaults to ``3.0``.
+            max_passes (int): Maximum smoothing iterations. Defaults to ``5``.
+
+        Returns:
+            jax.Array: Smoothed vertical coordinates, 1D array matching ``y``.
         """
         y_smooth = np.copy(y)
 
@@ -221,7 +343,17 @@ class Airfoil(Component):
 
     @classmethod
     def _from_surfaces(cls, name: str, x: jax.Array, y_up: jax.Array, y_lo: jax.Array):
-        """Internal helper to assemble the class attributes to prevent code duplication."""
+        """Assemble an ``Airfoil`` instance from aligned upper and lower surface arrays.
+
+        Args:
+            name (str): Airfoil identifier stored on the component.
+            x (jax.Array): Shared chordwise coordinates, 1D array of shape ``(n_pts,)``.
+            y_up (jax.Array): Upper-surface coordinates, 1D array of shape ``(n_pts,)``.
+            y_lo (jax.Array): Lower-surface coordinates, 1D array of shape ``(n_pts,)``.
+
+        Returns:
+            Airfoil: Populated airfoil component with closed loop coordinates.
+        """
         camber = (y_up + y_lo) / 2.0
         thickness = y_up - y_lo
         max_t = jnp.max(thickness)
@@ -246,8 +378,22 @@ class Airfoil(Component):
 
     @classmethod
     def from_naca(cls, code: str, n_pts: int = 128):
-        """
-        Generates an airfoil from a NACA 4-series or 5-series code.
+        """Construct an airfoil from a 4-digit or 5-digit NACA designation.
+
+        ### Usage Example
+        ```python
+        foil = ft.Airfoil.from_naca("4412", n_pts=128)
+        ```
+
+        Args:
+            code (str): 4-digit or 5-digit NACA code string.
+            n_pts (int): Number of cosine-spaced points per surface. Defaults to ``128``.
+
+        Returns:
+            Airfoil: Constructed airfoil component.
+
+        Raises:
+            ValueError: If ``code`` does not strip to 4 or 5 digits.
         """
         code = code.strip()
         name = f"NACA {code}"
@@ -272,10 +418,27 @@ class Airfoil(Component):
 
     @classmethod
     def from_file(cls, file_path: str | Path, n_pts: int = 128):
-        """
-        Parses Selig and Lednicer format airfoil .dat files.
-        Converts all inputs to standard Selig topology before utilizing
-        the JAX-native interpolator.
+        """Load and resample an airfoil from a Selig- or Lednicer-formatted ``.dat`` file.
+
+        ### Process Architecture
+        1. **Format detection:** Identify Lednicer headers or fall back to Selig coordinate rows.
+        2. **De-hooking:** Extrapolate trailing-edge slopes on open/hooked contours before resampling.
+        3. **Resampling & smoothing:** Interpolate onto a cosine grid via ``_interpolate_surface`` and clean with ``_laplacian_smoothing``.
+
+        ### Usage Example
+        ```python
+        foil = ft.Airfoil.from_file("uiuc_airfoils/e387.dat", n_pts=128)
+        ```
+
+        Args:
+            file_path (str | Path): Path to the airfoil ``.dat`` file.
+            n_pts (int): Number of cosine-spaced points per surface. Defaults to ``128``.
+
+        Returns:
+            Airfoil: Resampled airfoil component with ``source_file`` and ``raw_coordinates`` recorded.
+
+        Raises:
+            OSError: If ``file_path`` cannot be opened or read.
         """
         file_path = Path(file_path)
 
@@ -408,8 +571,24 @@ class Airfoil(Component):
         save_path: Optional[str] = None,
         show: bool = False,
     ) -> go.Figure:
-        """
-        Generates a 1:1 aspect ratio visualization of the airfoil geometry.
+        """Render a 1:1 aspect-ratio Plotly figure of the airfoil section.
+
+        ### Usage Example
+        ```python
+        fig = foil.plot(title="NACA 2412", show_camber=True)
+        ```
+
+        Args:
+            title (Optional[str]): Figure title; defaults to the component name if ``None``.
+            show_markers (bool): Overlay discrete sample markers on the contour. Defaults to ``False``.
+            show_raw (bool): Overlay ``raw_coordinates`` when present. Defaults to ``False``.
+            show_camber (bool): Overlay the mean camber line. Defaults to ``False``.
+            theme (Optional[go.layout.Template | str]): Plotly template or name; falls back to ``pio.templates.default``.
+            save_path (Optional[str]): Output path to write the rendered figure, if provided.
+            show (bool): Display the figure interactively. Defaults to ``False``.
+
+        Returns:
+            go.Figure: Configured Plotly figure instance.
         """
         return plot_airfoil(
             airfoil=self,
@@ -434,4 +613,25 @@ class Airfoil(Component):
 
 
 def NACA(code: str, n_pts: int = 128):
+    """Construct an ``Airfoil`` instance from a 4-digit or 5-digit NACA code.
+
+    Delegates directly to :meth:`Airfoil.from_naca`.
+
+    ### Usage Example
+    ```python
+    import flowtangent as ft
+
+    foil = ft.NACA("0012", n_pts=128)
+    ```
+
+    Args:
+        code (str): 4-digit or 5-digit NACA designation.
+        n_pts (int): Number of cosine-spaced points per surface. Defaults to ``128``.
+
+    Returns:
+        Airfoil: Constructed airfoil component.
+
+    Raises:
+        ValueError: If ``code`` is not a valid 4- or 5-digit NACA designation.
+    """
     return Airfoil.from_naca(code=code, n_pts=n_pts)

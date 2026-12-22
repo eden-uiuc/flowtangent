@@ -84,25 +84,42 @@ from .base import Module, static_field
 
 
 def numpy_collate(batch: list[Any]) -> Any:
-    """Recursively converts a PyTorch batch into stacked NumPy arrays.
+    """Recursively collate a batch of PyTree-like samples into stacked NumPy arrays.
 
-    Replaces `torch.utils.data.default_collate` for NumPy-based training inputs.
-    Preserves nested dictionaries, tuples, and lists; tensors are detached and
-    moved to the CPU before conversion.
+    Replaces ``torch.utils.data.default_collate`` for NumPy- and JAX-based training
+    loops so DataLoader workers emit host-memory arrays without holding PyTorch
+    autograd graphs. Preserves nested dictionaries, tuples, and lists while detaching
+    any ``torch.Tensor`` leaves onto CPU prior to stacking.
+
+    ### Usage Example
+    ```python
+    import jax.numpy as jnp
+    import flowtangent as ft
+
+    samples = [
+        {"x": jnp.array([1.0, 2.0]), "y": 0.5},
+        {"x": jnp.array([3.0, 4.0]), "y": 1.5},
+    ]
+    batch = ft.utils.data.numpy_collate(samples)
+    _ = batch["x"].shape  # (2, 2)
+    ```
 
     Args:
-        batch (list[Any]): Nonempty samples of compatible structure. Leaves may
-            be ND NumPy/JAX arrays, tensors, numbers, booleans, or NumPy scalars.
+        batch (list[Any]): Non-empty list of samples sharing an identical container
+            structure. Leaves may be 1D/ND NumPy or JAX arrays, PyTorch tensors,
+            Python scalars (``int``, ``float``, ``bool``), or NumPy scalar generics.
 
     Returns:
-        Any: A NumPy array, or a nested dictionary, tuple, or list of collated values.
+        Any: Stacked ``np.ndarray`` along axis ``0``, or a nested ``dict``, ``tuple``,
+            or ``list`` containing stacked ``np.ndarray`` leaves.
 
     Raises:
-        IndexError: If `batch` is empty.
-        TypeError: If a leaf's first sample has an unsupported type.
-        ValueError: If array samples cannot be stacked because their shapes differ.
-        KeyError: If a later dictionary lacks a key from the first sample.
+        IndexError: If ``batch`` is empty.
+        TypeError: If a leaf element has an unsupported type.
+        ValueError: If array leaves across samples have incompatible shapes for stacking.
+        KeyError: If a subsequent dictionary sample is missing a key from ``batch[0]``.
     """
+
     elem = batch[0]
 
     if isinstance(elem, torch.Tensor):
@@ -121,7 +138,27 @@ def numpy_collate(batch: list[Any]) -> Any:
 
 
 def _array_in_memory(arr: Any) -> bool:
-    """Return True if `arr` is resident in RAM without triggering lazy compute."""
+    """Check whether an array-like object is already materialized in host/device RAM.
+
+    Inspects Xarray ``_in_memory`` flags, Dask/Zarr chunk attributes, and backing
+    module namespaces without dereferencing lazy buffers or triggering disk I/O.
+
+    ### Usage Example
+    ```python
+    import numpy as np
+
+    is_loaded = _array_in_memory(np.zeros((16, 4)))
+    ```
+
+    Args:
+        arr (Any): Candidate array, ``xarray.DataArray``, ``xarray.Variable``, or
+            lazy Dask/Zarr/HDF5 storage handle to inspect.
+
+    Returns:
+        bool: ``True`` if ``arr`` is resident in memory as an eager buffer, ``False``
+            if backed by chunked or out-of-core lazy storage.
+    """
+
     xr_flag = getattr(arr, "_in_memory", None)
     if xr_flag is not None:
         return bool(xr_flag)
@@ -138,66 +175,160 @@ def _array_in_memory(arr: Any) -> bool:
 
 
 class DataLoader(TorchDataLoader):
-    """A standalone facade wrapper around PyTorch's `DataLoader`.
+    """Wrap PyTorch's ``DataLoader`` to yield NumPy-collated batches for JAX workflows.
 
-    Forces the use of `numpy_collate` by default to ensure batches are returned
-    as pure NumPy arrays instead of PyTorch Tensors, providing drop-in compatibility
-    between PyTorch multi-processing data streams and JAX optimizers.
+    Substitutes :func:`numpy_collate` as the default collation callback so multi-worker
+    host data streams emit pure ``np.ndarray`` PyTrees instead of intermediate
+    ``torch.Tensor`` objects, avoiding autograd graph overhead before JAX device transfer.
+
+    ### Usage Example
+    ```python
+    import numpy as np
+    import flowtangent as ft
+
+    samples = [(np.ones(4), np.array([1.0])) for _ in range(8)]
+    loader = ft.utils.data.DataLoader(samples, batch_size=4, shuffle=False)
+    x_batch, y_batch = next(iter(loader))
+    ```
+
+    Attributes:
+        dataset (Any): Underlying indexable or iterable dataset instance.
+        batch_size (int | None): Number of samples collated per mini-batch.
 
     Args:
-        dataset (Dataset): The dataset from which to load the data.
-        batch_size (int, optional): How many samples per batch to load. Defaults to 1.
-        shuffle (bool, optional): Set to True to have the data reshuffled at every epoch. Defaults to False.
-        collate_fn (callable, optional): Merges a list of samples to form a mini-batch. Defaults to `numpy_collate`.
-        **kwargs: Additional keyword arguments passed directly to `torch.utils.data.DataLoader`.
+        dataset (Any): Dataset object from which samples are drawn.
+        batch_size (int): Number of samples per batch. Defaults to ``1``.
+        shuffle (bool): Reshuffle sample order at every epoch when ``True``. Defaults to ``False``.
+        collate_fn (Callable[[list[Any]], Any]): Callback merging a list of samples into a
+            mini-batch. Defaults to :func:`numpy_collate`.
+        **kwargs (Any): Additional keyword arguments forwarded to ``torch.utils.data.DataLoader``
+            (such as ``num_workers``, ``drop_last``, or ``pin_memory``).
     """
 
     def __init__(self, dataset, batch_size=1, shuffle=False, collate_fn=numpy_collate, **kwargs):
+        """Initialize the NumPy-collated ``DataLoader`` facade.
+
+        Args:
+            dataset (Any): Dataset object from which samples are drawn.
+            batch_size (int): Number of samples per batch. Defaults to ``1``.
+            shuffle (bool): Reshuffle sample order at every epoch when ``True``. Defaults to ``False``.
+            collate_fn (Callable[[list[Any]], Any]): Callback merging a list of samples into a
+                mini-batch. Defaults to :func:`numpy_collate`.
+            **kwargs (Any): Additional keyword arguments forwarded to ``torch.utils.data.DataLoader``.
+        """
+
         super().__init__(dataset=dataset, batch_size=batch_size, shuffle=shuffle, collate_fn=collate_fn, **kwargs)
 
 
 class LatentDataLoader:
-    """Wraps a physical DataLoader to encode a physical batch into a latent batch on the fly.
+    """Stream on-the-fly manifold-encoded latent batches from a physical ``DataLoader``.
 
-    Duck-types as a standard `DataLoader` for downstream training loops.
-    Useful for training surrogate models directly on the encoded latent space
-    without explicitly saving intermediate encoded datasets to disk.
+    Duck-types as a standard ``DataLoader`` (exposing ``__iter__``, ``__len__``, and
+    ``dataset``) while mapping each physical input batch ``x_batch`` through
+    ``jax.vmap(manifold.encode)`` so downstream surrogates train directly in latent
+    coordinates without materializing intermediate encoded datasets on disk.
+
+    ### Usage Example
+    ```python
+    import jax.numpy as jnp
+    import flowtangent as ft
+
+    class IdentityManifold:
+        def encode(self, x):
+            return x[:2]
+
+    raw_loader = ft.utils.data.DataLoader([(jnp.ones(4), jnp.zeros(1)) for _ in range(4)], batch_size=2)
+    latent_loader = ft.utils.data.LatentDataLoader(raw_loader, IdentityManifold())
+    z_batch, y_batch = next(iter(latent_loader))
+    ```
+
+    Attributes:
+        dataloader (Any): Upstream loader yielding ``(x_batch, y_batch)`` physical state pairs.
+        manifold (Any): Encoder/manifold object exposing a single-sample ``.encode(x)`` method.
+        dataset (Any): Reference to ``dataloader.dataset`` for downstream duck-typing compatibility.
 
     Args:
-        dataloader (DataLoader): The primary DataLoader supplying physical states `(X, Y)`.
-        manifold (Any): A FlowTangent autoencoder/manifold model equipped with an `.encode()` method.
+        dataloader (Any): Base loader yielding ``(x_batch, y_batch)`` tuples where ``x_batch``
+            has leading batch axis ``(B, ...)``.
+        manifold (Any): FlowTangent manifold or autoencoder exposing ``encode(x)`` compatible
+            with ``jax.vmap``.
     """
 
     def __init__(self, dataloader, manifold):
+        """Bind a physical batch stream to a ``jax.vmap``-compatible manifold encoder.
+
+        Args:
+            dataloader (Any): Base loader yielding ``(x_batch, y_batch)`` tuples.
+            manifold (Any): FlowTangent manifold or autoencoder exposing ``encode(x)``.
+        """
+
         self.dataloader = dataloader
         self.manifold = manifold
         self.dataset = dataloader.dataset  # Satisfies duck-typing checks
 
     def __iter__(self):
-        """Yields batches mapped through the manifold encoder."""
+        """Yield ``(z_batch, y_batch)`` pairs with inputs mapped into latent coordinates.
+
+        Returns:
+            Iterator[tuple[jax.Array, Any]]: Stream of encoded latent inputs and unmodified targets.
+        """
+
         for x_batch, y_batch in self.dataloader:
             # Encode physical batch to latent batch
             z_batch = jax.vmap(self.manifold.encode)(x_batch)
             yield z_batch, y_batch
 
     def __len__(self):
-        """Returns the number of batches in the underlying dataloader."""
+        """Return the number of mini-batches per epoch in the wrapped loader.
+
+        Returns:
+            int: Batch count reported by ``len(self.dataloader)``.
+        """
+
         return len(self.dataloader)
 
 
 class SlicedDataLoader:
-    """Dynamically slices the feature dimension of batches streaming from a DataLoader.
+    """Lazily partition the trailing feature or target axis of a streaming ``DataLoader``.
 
-    Duck-types as a standard DataLoader. Primarily used in multi-GPU or distributed
-    training loops where data parallelization splits batches across devices.
+    Duck-types as a standard ``DataLoader`` while extracting a single ``jnp.split``
+    block along ``axis=-1`` from either inputs ``X`` or targets ``Y``, supporting
+    composite or channel-decomposed surrogate training without duplicating buffers.
+
+    ### Usage Example
+    ```python
+    import numpy as np
+    import flowtangent as ft
+
+    base = ft.utils.data.DataLoader([(np.ones(6), np.zeros(2)) for _ in range(4)], batch_size=2)
+    sliced = ft.utils.data.SlicedDataLoader(base, split_indices=3, chunk_idx=1, slice_outputs=False)
+    x_part, y_batch = next(iter(sliced))  # x_part has shape (2, 2)
+    ```
+
+    Attributes:
+        dataloader (Any): Underlying batch stream yielding ``(x_batch, y_batch)`` pairs or arrays.
+        split_indices (int | Sequence[int]): Equal section count or explicit split indices along ``axis=-1``.
+        chunk_idx (int): Selected partition index returned on each iteration.
+        dataset (Any): Reference to ``dataloader.dataset`` if present, otherwise ``None``.
 
     Args:
-        dataloader (DataLoader): The base DataLoader stream.
-        split_indices (int | Sequence[int]): The array indices at which to split the feature dimension.
-        chunk_idx (int): Which specific split section to yield to this worker.
+        dataloader (Any): Base loader yielding ``(x_batch, y_batch)`` pairs or standalone ND feature batches.
+        split_indices (int | Sequence[int]): Positive section count or sorted 1D split offsets passed to ``jnp.split``.
+        chunk_idx (int): Partition index to extract (supports negative Python indexing).
+        slice_outputs (bool): Slice ``y_batch`` along ``axis=-1`` when ``True``, or ``x_batch`` when ``False``.
     """
 
-    def __init__(self, dataloader, split_indices, chunk_idx, slice_outputs):
+    def __init__(self, dataloader, split_indices, chunk_idx, slice_outputs: bool = False):
+        """Initialize the lazy feature- or output-slicing loader wrapper.
+
+        Args:
+            dataloader (Any): Base loader yielding ``(x_batch, y_batch)`` pairs or standalone ND feature batches.
+            split_indices (int | Sequence[int]): Positive section count or sorted 1D split offsets passed to ``jnp.split``.
+            chunk_idx (int): Partition index to extract (supports negative Python indexing).
+            slice_outputs (bool): Slice ``y_batch`` along ``axis=-1`` when ``True``, or ``x_batch`` when ``False``.
+                Defaults to ``False``.
+        """
+
         self.dataloader = dataloader
         self.split_indices = split_indices
         self.chunk_idx = chunk_idx
@@ -205,7 +336,13 @@ class SlicedDataLoader:
         self._slice_outputs = slice_outputs
 
     def __iter__(self):
-        """Yields specific feature-chunks of the underlying batch stream."""
+        """Yield mini-batches with the selected input or target feature partition extracted.
+
+        Returns:
+            Iterator[Any]: ``(x_chunk, y_batch)``, ``(x_batch, y_chunk)``, or ``x_chunk`` depending
+                on batch structure and ``slice_outputs``.
+        """
+
         for batch in self.dataloader:
             if isinstance(batch, (tuple, list)):
                 x_batch, y_batch = batch
@@ -220,53 +357,58 @@ class SlicedDataLoader:
                 yield x_parts[self.chunk_idx]
 
     def __len__(self):
-        """Returns the number of batches in the underlying dataloader."""
+        """Return the number of mini-batches per epoch in the wrapped loader.
+
+        Returns:
+            int: Batch count reported by ``len(self.dataloader)``.
+        """
+
         return len(self.dataloader)
 
 
 def slice_data(data: Any, split_indices: Union[int, Sequence[int]], chunk_idx: int, slice_output: bool = False) -> Any:
-    """Selects a feature chunk from arrays or wraps a loader to slice its batches.
+    """Extract a trailing-axis feature partition from arrays or wrap a loader lazily.
 
-    Splits the final feature axis while preserving targets in an `(X, Y)` pair.
-    Objects with both `__iter__` and `dataset` attributes are treated as loaders.
-    If slice_output is True, then the output (Y) is sliced, else, the input (X) is sliced.
-
-    ### Mathematical Formulation
-    For feature blocks $(X_0, ..., X_{K-1}) = split(X)$ along the final axis,
-    the selected features are $X_c$, where $c$ is `chunk_idx`.
+    Unifies eager array partitioning and streaming loader partitioning for composite
+    surrogates. Objects exposing both ``__iter__`` and ``dataset`` are wrapped in a
+    :class:`SlicedDataLoader`; ``(X, Y)`` pairs and raw ND arrays are partitioned
+    immediately via ``jnp.split(..., axis=-1)``.
 
     ### Process Architecture
-    Return a lazy slicing wrapper for loaders; otherwise split the feature array
-    immediately and return the selected chunk with any original targets.
+    1. **Stream detection:** Wrap loader-like inputs (``hasattr(data, "__iter__")`` and ``hasattr(data, "dataset")``) in :class:`SlicedDataLoader`.
+    2. **Paired array dispatch:** For ``(X, Y)`` tuples or lists, split ``Y`` along ``axis=-1`` if ``slice_output=True``, otherwise split ``X`` while returning the partner array unchanged.
+    3. **Standalone array fallback:** Split raw ND feature arrays along ``axis=-1`` and return partition ``chunk_idx``.
 
     ### Usage Example
     ```python
     import jax.numpy as jnp
     from flowtangent.utils.data import slice_data
 
-    x, y = jnp.ones((4, 6)), jnp.zeros((4,))
-    chunk, targets = slice_data((x, y), 3, 1)
-    assert chunk.shape == (4, 2)
+    x, y = jnp.ones((4, 6)), jnp.zeros((4, 2))
+    x_chunk, targets = slice_data((x, y), split_indices=3, chunk_idx=1)
+    assert x_chunk.shape == (4, 2)
     assert targets is y
     ```
 
     Args:
-        data (Any): A loader, an `(X, Y)` tuple/list, or an ND feature array with
-            at least one axis. Targets are returned unchanged.
-        split_indices (Union[int, list[int]]): A positive number of equal-sized
-            sections, or split positions along the final axis, as for `jnp.split`.
-        chunk_idx (int): Chunk index; negative indices count from the last chunk.
-        slice_output (bool): If true, slices output instead of input.
+        data (Any): Loader instance, ``(X, Y)`` tuple/list of ND arrays, or standalone
+            ND feature array with at least one axis.
+        split_indices (Union[int, Sequence[int]]): Positive integer number of equal-width
+            sections, or 1D sequence of split positions along ``axis=-1`` as accepted by ``jnp.split``.
+        chunk_idx (int): Partition index to select; negative indices count from the final section.
+        slice_output (bool): Partition target array ``Y`` instead of input ``X`` when ``True``.
+            Defaults to ``False``.
 
     Returns:
-        Any: A `SlicedDataLoader`, a feature array chunk, or `(chunk, Y)` for paired data.
+        Any: :class:`SlicedDataLoader` for loader inputs, ``(x_chunk, Y)`` or ``(X, y_chunk)``
+            for paired arrays, or ``x_chunk`` (`jax.Array`) for standalone arrays.
 
     Raises:
-        ValueError: If an integer section count does not evenly divide the feature axis.
-        IndexError: If `chunk_idx` is out of range or a data pair lacks its targets.
-            For loaders, splitting/indexing errors occur during iteration.
-        ZeroDivisionError: If the integer section count is zero; for loaders,
-            this occurs during iteration.
+        ValueError: If an integer ``split_indices`` does not evenly divide the trailing axis
+            (deferred until iteration for loader inputs).
+        IndexError: If ``chunk_idx`` is out of bounds or a paired sequence lacks two elements
+            (deferred until iteration for loader inputs).
+        ZeroDivisionError: If ``split_indices == 0`` (deferred until iteration for loader inputs).
     """
     if hasattr(data, "__iter__") and hasattr(data, "dataset"):
         return SlicedDataLoader(data, split_indices, chunk_idx, slice_output)
@@ -288,13 +430,34 @@ LoaderType = Union[DataLoader, LatentDataLoader, SlicedDataLoader]
 
 
 class Dataset(Module):
-    """Universal FlowTangent Dataset factory and abstraction layer.
+    """Immutable Equinox PyTree dataset abstraction with lazy disk proxies and virtual overlays.
 
-    Duck-types as a PyTorch Dataset (implementing `__len__` and `__getitem__`)
-    while remaining a valid, immutable Equinox PyTree module. It utilizes proxy
-    classes to lazily evaluate massive on-disk datasets (Zarr, HDF5, Parquet, NetCDF),
-    and handles dynamic row appends (for active learning) through a non-destructive
-    virtual overlay mechanism.
+    Duck-types as a standard map-style PyTorch ``Dataset`` (implementing ``__len__``
+    and ``__getitem__``) while remaining compatible with JAX/Equinox functional trees.
+    Delegates disk reads to format-specific proxy objects (Zarr, HDF5, Parquet, NetCDF,
+    CSV, MAT, or DataFrame) and supports zero-copy row filtering, derived virtual
+    columns, and non-destructive row appends for active-learning loops.
+
+    ### Process Architecture
+    1. **Proxy binding:** Discover array-like column names on ``proxy`` during ``__check_init__``.
+    2. **Virtual overlay:** Store derived columns in ``_virtual_columns`` and active-learning additions in ``_appended_data`` without mutating on-disk archives.
+    3. **View resolution:** Resolve attribute and item lookups through virtual overrides, disk proxies, appended buffers, unraveled virtual stacks, and row transformations.
+
+    ### Usage Example
+    ```python
+    import jax.numpy as jnp
+    import pandas as pd
+    from flowtangent.utils.data import load_dataset
+
+    ds = load_dataset(pd.DataFrame({"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.3, 0.5]}))
+    ds = ds.add_variable("CL_sq", ds.CL ** 2, quiet=True)
+    sub = ds.filter(ds.alpha > 0.0)
+    assert len(sub) == 2
+    ```
+
+    Attributes:
+        source (Any): Underlying file path, directory path, or in-memory DataFrame handle.
+        proxy (Any): Format-specific backend proxy managing lazy or eager column reads.
     """
 
     source: Any = static_field()
@@ -310,7 +473,7 @@ class Dataset(Module):
     _appended_len: int = 0
 
     def __check_init__(self):
-        """Initializes empty containers for the virtual data overlay post-instantiation."""
+        """Populate cached proxy variable names after Equinox module initialization."""
         super(Dataset, self).__check_init__()
 
         if getattr(self, "_proxy_vars", None) == ():
@@ -322,33 +485,67 @@ class Dataset(Module):
 
     @property
     def full_vars(self) -> list[str]:
-        """list[str]: Returns a sorted list of all column names available in the disk proxy and virtual overlay."""
+        """Return sorted column names available across the disk proxy and virtual overlay.
+
+        Returns:
+            list[str]: Deduplicated, alphabetically sorted variable identifiers.
+        """
+
         virtual_keys = list(self._virtual_columns.keys())
         return sorted(list(set(list(self._proxy_vars) + virtual_keys)))
 
     def transform_variable(self, transform_fn: Callable):
+        """Return a shallow copy of the dataset with a row-level transform appended.
+
+        Transforms are applied sequentially to the row dictionary returned by
+        :meth:`__getitem__` and during batch assembly in :class:`StreamingDataset`.
+
+        ### Usage Example
+        ```python
+        ds_scaled = ds.transform_variable(lambda row: {**row, "CL": 2.0 * row["CL"]})
+        ```
+
+        Args:
+            transform_fn (Callable[[dict[str, Any]], dict[str, Any]]): Mapping from a
+                row/batch column dictionary to a transformed dictionary.
+
+        Returns:
+            Dataset: Shallow dataset copy carrying the extended transform pipeline.
         """
-        Returns a shallow copy of the dataset with a new transformation function applied.
-        """
+
         new_tfs = self._transforms + (transform_fn,)
         new_ds = copy.copy(self)
         object.__setattr__(new_ds, "_transforms", new_tfs)
         return new_ds
 
     def add_variable(self, name: str, data: Optional[jax.Array] = None, quiet: bool = False) -> "Dataset":
-        """Registers a new variable in the virtual overlay without modifying the disk source.
+        """Register a derived or placeholder column in the virtual overlay without disk mutation.
+
+        Aligns ``data`` with the active filtered view when ``_indices`` is set, scattering
+        values back into root-length coordinates and padding unselected rows with ``NaN``
+        (for floating dtypes) or ``0`` (for integer/boolean dtypes).
+
+        ### Usage Example
+        ```python
+        import jax.numpy as jnp
+
+        ds_ext = ds.add_variable("log10_Re", jnp.log10(ds.Re), quiet=True)
+        ```
 
         Args:
-            name (str): The column name to register.
-            data (Optional[jax.Array], optional): The array data. If None, it is filled with NaNs.
-            quiet (bool, optional): Suppresses the warning when a user typos a column name. Defaults to False.
-
-        Raises:
-            ValueError: If the provided data array length does not match the dataset length.
+            name (str): Column identifier to register or override in the virtual overlay.
+            data (Optional[jax.Array]): 1D or ND array with leading axis matching ``len(self)``.
+                When ``None``, allocates a 1D ``NaN`` vector across all root rows. Defaults to ``None``.
+            quiet (bool): Suppress the ``UserWarning`` guarding against parameter-name typos.
+                Defaults to ``False``.
 
         Returns:
-            Dataset: A new instance of the Dataset containing the added virtual column.
+            Dataset: New ``Dataset`` PyTree containing the virtual column.
+
+        Raises:
+            ValueError: If ``data`` is provided and ``len(data) != len(self)``.
         """
+
         if not quiet:
             warnings.warn(
                 f"Creating virtual dataset column for new variable '{name}'. "
@@ -382,10 +579,39 @@ class Dataset(Module):
     def compute_variable(
         self, name: str, expr_fn: Callable, chunk_size: int = 1000, quiet: bool = False, **compute_kwargs
     ):
+        """Derive and materialize a virtual column via the proxy's out-of-core compute engine.
+
+        Opens an ephemeral chunked compute context (e.g., Dask or Polars) on ``self.proxy``,
+        evaluates ``expr_fn``, materializes the resulting array, and attaches it via
+        :meth:`add_variable`.
+
+        ### Usage Example
+        ```python
+        ds_derived = ds.compute_variable(
+            "lift_to_drag",
+            lambda env: env["CL"] / env["CD"],
+            chunk_size=4096,
+            quiet=True,
+        )
+        ```
+
+        Args:
+            name (str): Column identifier for the newly derived virtual variable.
+            expr_fn (Callable[[Any], Any]): Callback accepting the proxy compute environment
+                and returning a lazy or eager 1D/ND array of length ``len(self)``.
+            chunk_size (int): Row/block chunk size passed to ``proxy._compute_engine``.
+                Defaults to ``1000``.
+            quiet (bool): Suppress the virtual-column creation ``UserWarning``. Defaults to ``False``.
+            **compute_kwargs (Any): Additional backend-specific keyword arguments forwarded
+                to ``proxy._compute_engine``.
+
+        Returns:
+            Dataset: New ``Dataset`` PyTree with the evaluated column stored in the virtual overlay.
+
+        Raises:
+            ValueError: If the materialized array length does not match ``len(self)``.
         """
-        Derives a new variable out-of-core.
-        compute_kwargs are passed directly to the backend's ephemeral compute engine.
-        """
+
         # 1. Ask the backend to spin up a temporary compute engine just for this math
         with self.proxy._compute_engine(chunk_size=chunk_size, **compute_kwargs) as compute_env:
             # 2. Execute the user's graph
@@ -401,18 +627,28 @@ class Dataset(Module):
         return self.add_variable(name, concrete_array, quiet=quiet)
 
     def append(self, row_dict: dict[str, Any]) -> "Dataset":
-        """Appends a new row to the dataset via the virtual overlay.
+        """Append a single observation row to the non-destructive active-learning overlay.
 
-        Useful for expanding datasets dynamically during Active Learning loops.
-        Variables missing from `row_dict` that exist in the broader dataset are
-        automatically padded with NaNs.
+        Matches trailing shapes against existing dataset columns, automatically fills
+        any omitted variables in ``full_vars`` with ``NaN``, and extends ``_indices``
+        when appending to a filtered view.
+
+        ### Usage Example
+        ```python
+        ds_next = ds.append({"alpha": 6.0, "CL": 0.72})
+        ```
 
         Args:
-            row_dict (dict[str, Any]): A dictionary mapping column names to values.
+            row_dict (dict[str, Any]): Mapping from column names to scalar or ND sample
+                values matching each column's trailing dimensions.
 
         Returns:
-            Dataset: A new instance of the Dataset containing the appended row.
+            Dataset: New ``Dataset`` PyTree including the appended observation.
+
+        Raises:
+            ValueError: If a value in ``row_dict`` cannot be reshaped to ``(1, *trailing_shape)``.
         """
+
         new_appended = dict(self._appended_data)
 
         base_columns = {}
@@ -448,15 +684,29 @@ class Dataset(Module):
             new = eqx.tree_at(lambda d: d._indices, new, jnp.append(self._indices, new_idx))
         return new
 
-    def filter(self, mask: jax.Array) -> "Dataset":
-        """Creates a zero-copy filtered view of the dataset using a boolean mask or index array.
+    def filter(self, mask: jax.Array | np.ndarray) -> "Dataset":
+        """Create a zero-copy row-filtered view from a boolean mask or integer index array.
+
+        Composes cleanly across chained ``.filter(...)`` calls by remapping relative
+        indices through any active ``_indices`` selection.
+
+        ### Usage Example
+        ```python
+        import jax.numpy as jnp
+
+        clean = ds.filter((ds.CD >= 1e-3) & (jnp.abs(ds.CM) <= 1.0))
+        ```
 
         Args:
-            mask (jax.Array): A boolean mask array or an integer index array.
+            mask (jax.Array | np.ndarray): 1D boolean mask of length ``len(self)`` or 1D
+                integer index array selecting rows from the current view.
 
         Returns:
-            Dataset: A new instance of the Dataset configured to yield only the masked subset.
+            Dataset: New ``Dataset`` PyTree restricted to the selected rows.
         """
+
+        mask = jnp.asarray(mask)
+
         # Convert boolean mask to integer indices
         if mask.dtype == jnp.bool_:
             new_indices = jnp.where(mask)[0]
@@ -470,10 +720,11 @@ class Dataset(Module):
         return eqx.tree_at(lambda d: d._indices, self, new_indices)
 
     def __getattr__(self, name: str) -> Any:
-        """Retrieves a column array by resolving virtual overrides, then disk proxies.
+        """Resolve a column array across virtual overrides, disk proxies, and row filters.
 
-        Attribute access includes appended rows and respects the dataset's current
-        filter. Proxy reads may load data from disk and populate backend caches.
+        Attribute access concatenates appended active-learning rows and applies any
+        active row filter (including multi-dimensional unraveling on virtually stacked
+        Xarray datasets).
 
         ### Usage Example
         ```python
@@ -481,25 +732,24 @@ class Dataset(Module):
         import pandas as pd
         from flowtangent.utils.data import DataFrameDataset
 
-        dataset = DataFrameDataset(
-            pd.DataFrame({"x": [0.0, 1.0, 2.0]})
-        )
+        dataset = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0]}))
         subset = dataset.filter(jnp.array([2]))
         assert subset.x.shape == (1,)
         ```
 
         Args:
-            name (str): Column name; names starting with `_` use ordinary attribute lookup.
+            name (str): Column identifier; names beginning with ``_`` fall back to standard
+                object attribute lookup.
 
         Returns:
-            Any: The column value, including appended rows and any row selection.
-                Array columns may be ND, with rows along axis 0.
+            Any: 1D or ND column array aligned with the active filtered view along axis ``0``.
 
         Raises:
-            AttributeError: If the variable cannot be found in the dataset.
-            TypeError: If appended rows have incompatible trailing dimensions.
-            OSError: If an underlying file read fails; backend errors propagate.
+            AttributeError: If ``name`` is not present in virtual columns or ``self.proxy``.
+            ValueError: If appended rows have incompatible trailing dimensions for concatenation.
+            OSError: If an underlying disk read fails.
         """
+
         if name.startswith("_"):
             return object.__getattribute__(self, name)
 
@@ -554,45 +804,47 @@ class Dataset(Module):
 
     # --- PyTorch DataLoader Compatibility ---
     def __len__(self) -> int:
-        """Returns the total number of accessible rows in the dataset."""
+        """Return the number of accessible rows in the active dataset view.
+
+        Returns:
+            int: Filtered index count when filtered, otherwise root length plus appended rows.
+        """
+
         if self._indices is not None:
             return len(self._indices)
         return object.__getattribute__(self, "_len") + self._appended_len
 
     def __getitem__(self, idx: int | slice) -> dict[str, Any]:
-        """Retrieves a row dict (or sliced column dict) from the dataset.
+        """Retrieve a single row dictionary or sliced column dictionary from the dataset.
 
-        Row indices refer to the current filtered view, including appended rows.
-        Integer access uses backend row reads; slices may load entire columns
-        and populate backend caches.
+        Resolves negative integer indices against ``len(self)``, routes single-row reads
+        through fast-path proxy accessors, and applies registered ``_transforms``.
 
         ### Usage Example
         ```python
         import pandas as pd
         from flowtangent.utils.data import DataFrameDataset
 
-        dataset = DataFrameDataset(
-            pd.DataFrame({"x": [0.0, 1.0, 2.0]})
-        )
+        dataset = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0]}))
         assert dataset[-1]["x"] == 2.0
         assert dataset[:2]["x"].shape == (2,)
         ```
 
         Args:
-            idx (int | slice): Row index or slice along axis 0. Negative integers
-                are offset by `len(self)` once. Bounds handling is delegated to
-                the backend arrays; there is no uniform out-of-range check.
+            idx (int | slice): Integer row offset or ``slice`` along axis ``0`` of the
+                active filtered view.
 
         Returns:
-            dict[str, Any]: Values for every name in `full_vars`. Integer access
-                removes the row axis; slices retain it for array columns.
+            dict[str, Any]: Mapping from every variable in :attr:`full_vars` to its
+                scalar/entry value (for ``int``) or sliced sub-array (for ``slice``).
 
         Raises:
-            IndexError: If an underlying backend rejects the row index.
-            KeyError: If an appended row has no data for a requested column.
-            AttributeError: If a column cannot be resolved by the backend.
-            OSError: If an underlying file read fails; backend errors propagate.
+            IndexError: If an underlying array or proxy rejects an out-of-range index.
+            KeyError: If an appended row is missing an expected variable entry.
+            AttributeError: If a variable in :attr:`full_vars` cannot be resolved.
+            OSError: If an underlying file read fails.
         """
+
         # Fast-path for single integer indexing (PyTorch DataLoader)
         if isinstance(idx, int):
             row = {}
@@ -628,14 +880,46 @@ class Dataset(Module):
 
 
 class StreamingDataset(IterableDataset):
-    """An out-of-core IterableDataset that yields pre-collated matrices directly.
+    """Stream pre-collated ``(X_batch, Y_batch)`` JAX matrices from in-memory or lazy datasets.
+
+    Subclasses PyTorch's ``IterableDataset`` to bypass per-row ``__getitem__`` overhead
+    on multi-million-row archives. Automatically detects RAM-resident datasets for direct
+    NumPy slicing, and falls back to block-shuffled, bounded-memory (128 MB) slab reads
+    through ``proxy._compute_engine`` for out-of-core Zarr/HDF5/Parquet stores.
+
+    ### Process Architecture
+    1. **Residency check:** Inspect columns via :func:`_array_in_memory` before opening any Dask/Polars compute context.
+    2. **In-memory fast path:** Permute indices globally and slice pre-bound NumPy column buffers directly.
+    3. **Out-of-core block shuffle:** Partition sorted indices into contiguous ``io_block`` slabs, shuffle block order, refill a 128 MB host ring buffer above a 50% low-water mark, and permute rows in-buffer before yielding JAX arrays.
+
+    ### Usage Example
+    ```python
+    import pandas as pd
+    from flowtangent.utils.data import load_dataset, StreamingDataset
+
+    ds = load_dataset(pd.DataFrame({"x1": [1.0, 2.0, 3.0], "x2": [4.0, 5.0, 6.0], "y": [0.1, 0.2, 0.3]}))
+    stream = StreamingDataset(ds, in_names=["x1", "x2"], out_names=["y"], batch_size=2, shuffle=False)
+    x_batch, y_batch = next(iter(stream))
+    assert x_batch.shape == (2, 2)
+    ```
+
+    Attributes:
+        dataset (Dataset): Underlying FlowTangent dataset supplying base, virtual, and appended columns.
+        in_names (list[str]): Ordered feature column names stacked along axis ``1`` into ``X_batch``.
+        out_names (list[str]): Ordered target column names stacked along axis ``1`` into ``Y_batch``.
+        batch_size (int): Maximum number of rows emitted per yielded ``(X_batch, Y_batch)`` pair.
+        shuffle (bool): Whether to permute rows (in-memory) or block-shuffle via host buffer (out-of-core).
+        total_rows (int): Cached row count ``len(dataset)`` at stream construction.
+        read_cols (list[str]): Subset of dataset columns materialized prior to row transforms and stacking.
 
     Args:
-        dataset (Dataset): The underlying FlowTangent Dataset instance.
-        in_names (list[str]): Column names to stack into the X_batch matrix.
-        out_names (list[str]): Column names to stack into the Y_batch matrix.
-        batch_size (int): The number of rows to slice from disk per read.
-        shuffle (bool): Whether to randomize chunk order and rows.
+        dataset (Dataset): Underlying FlowTangent :class:`Dataset` instance.
+        in_names (list[str]): Column names stacked into the 2D input matrix ``X_batch``.
+        out_names (list[str]): Column names stacked into the 2D target matrix ``Y_batch``.
+        batch_size (int): Number of rows yielded per mini-batch. Defaults to ``16384``.
+        shuffle (bool): Randomize sample order across each epoch when ``True``. Defaults to ``True``.
+        read_cols (Optional[list[str]]): Explicit list of columns to read from storage (useful when
+            ``_transforms`` only depend on ``in_names + out_names``); defaults to ``dataset.full_vars``.
     """
 
     _SHUFFLE_BUFFER_BYTES: int = 128 * (1024**2)  # 128 MB CPU buffer budget
@@ -649,6 +933,18 @@ class StreamingDataset(IterableDataset):
         shuffle: bool = True,
         read_cols: Optional[list[str]] = None,
     ):
+        """Initialize the streaming batch iterator over ``dataset``.
+
+        Args:
+            dataset (Dataset): Underlying FlowTangent :class:`Dataset` instance.
+            in_names (list[str]): Column names stacked into the 2D input matrix ``X_batch``.
+            out_names (list[str]): Column names stacked into the 2D target matrix ``Y_batch``.
+            batch_size (int): Number of rows yielded per mini-batch. Defaults to ``16384``.
+            shuffle (bool): Randomize sample order across each epoch when ``True``. Defaults to ``True``.
+            read_cols (Optional[list[str]]): Explicit subset of columns to fetch before transforms;
+                defaults to ``dataset.full_vars`` when ``None``.
+        """
+
         super().__init__()
         self.dataset = dataset
         self.in_names = in_names
@@ -659,11 +955,22 @@ class StreamingDataset(IterableDataset):
         self.read_cols = read_cols if read_cols is not None else dataset.full_vars
 
     def __len__(self) -> int:
+        """Return the number of mini-batches yielded per pass over ``dataset``.
+
+        Returns:
+            int: Ceiling division ``ceil(total_rows / batch_size)``.
+        """
+
         return math.ceil(self.total_rows / self.batch_size)
 
     @cached_property
     def _dataset_in_memory(self) -> bool:
-        """Check in-memory residency BEFORE entering proxy._compute_engine."""
+        """Determine whether all ``read_cols`` are already resident in host/device RAM.
+
+        Returns:
+            bool: ``True`` if every non-virtual proxy column in ``read_cols`` is eager in RAM.
+        """
+
         proxy = getattr(self.dataset, "proxy", None)
         if proxy is None:
             return True
@@ -676,7 +983,13 @@ class StreamingDataset(IterableDataset):
 
     @cached_property
     def _mem_columns(self) -> dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]]:
-        """Pre-extracted NumPy buffers and dimension tuples for RAM-resident columns."""
+        """Cache pre-extracted NumPy buffers and dimension tuples for RAM-resident columns.
+
+        Returns:
+            dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]]: Mapping from column name
+                to ``(buffer, dims_or_none)`` when :attr:`_dataset_in_memory` is ``True``.
+        """
+
         cols: dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]] = {}
         proxy = getattr(self.dataset, "proxy", None)
         if proxy is None or not self._dataset_in_memory:
@@ -695,7 +1008,25 @@ class StreamingDataset(IterableDataset):
         return cols
 
     def _extract(self, lazy_arr, indices, actual_dims=None):
-        """Backend-agnostic router for in-memory and lazy array evaluation."""
+        """Extract indexed values from an eager or lazy backend array as a NumPy buffer.
+
+        Routes across direct NumPy indexing, contiguous 1D slices, compact ND Xarray
+        bounding-box slabs, Dask ``vindex``, generic fancy indexing, and bounded block
+        fetches for strict Zarr/HDF5 handles.
+
+        Args:
+            lazy_arr (Any): Eager array or lazy Xarray/Dask/Zarr/HDF5 array handle.
+            indices (Any): 1D integer index array or tuple of per-axis index arrays.
+            actual_dims (Optional[tuple[str, ...]]): Dimension names corresponding to ``indices``
+                when indexing a multi-dimensional Xarray variable. Defaults to ``None``.
+
+        Returns:
+            np.ndarray: Materialized NumPy slice corresponding to ``indices``.
+
+        Raises:
+            TypeError: If ``indices`` is a multi-dimensional tuple and no supported ND
+        """
+
         # 0. In-Memory Direct NumPy Fast Path (converts PandasIndexingAdapter -> ndarray safely)
         if _array_in_memory(lazy_arr):
             raw_buf = np.asarray(lazy_arr.values if hasattr(lazy_arr, "values") else lazy_arr)
@@ -789,6 +1120,27 @@ class StreamingDataset(IterableDataset):
         virtual_stack: Any,
         mem_columns: Optional[dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]]] = None,
     ) -> tuple[np.ndarray, np.ndarray]:
+        """Materialize and stack ``(X_np, Y_np)`` arrays for a batch of root row indices.
+
+        Merges base/virtual disk slices with appended active-learning rows, unravels
+        virtual Xarray stack coordinates when active, applies dataset ``_transforms``,
+        and stacks ``in_names`` and ``out_names`` into 2D host matrices.
+
+        Args:
+            batch_indices (np.ndarray): 1D integer root indices to fetch.
+            orig_len (int): Root dataset length prior to appended active-learning rows.
+            virtuals (dict): Virtual column dictionary from ``dataset._virtual_columns``.
+            appended (dict): Appended row dictionary from ``dataset._appended_data``.
+            backend_arrays (dict): Lazy or compute-engine column handles keyed by name.
+            proxy (Any): Dataset backend proxy object.
+            virtual_stack (Any): Tuple of stacked dimension names when virtual unraveling is active.
+            mem_columns (Optional[dict[str, tuple[np.ndarray, Optional[tuple[str, ...]]]]]): Optional
+                pre-extracted NumPy column cache for in-memory fast-path reads. Defaults to ``None``.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: Tuple ``(X_np, Y_np)`` of 2D host matrices with
+                leading dimension ``len(batch_indices)``.
+        """
 
         base_mask = batch_indices < orig_len
         base_idx = batch_indices[base_mask]
@@ -845,6 +1197,13 @@ class StreamingDataset(IterableDataset):
         return X_np, Y_np
 
     def __iter__(self):
+        """Yield pre-collated ``(X_batch, Y_batch)`` JAX arrays across the dataset.
+
+        Returns:
+            Iterator[tuple[jax.Array, jax.Array]]: Stream of 2D input and target batches
+                with shapes ``(B, len(in_names))`` and ``(B, len(out_names))`` (or wider
+                if individual columns carry trailing dimensions).
+        """
 
         rng = np.random.default_rng(seed=42)
 
@@ -948,23 +1307,36 @@ class StreamingDataset(IterableDataset):
 
 
 def load_dataset(source: Union[str, Path, Any], *args, **kwargs) -> Dataset:
-    """Intelligently detects a data source format and initializes the correct `Dataset` subclass.
+    """Detect a storage format or DataFrame handle and instantiate its ``Dataset`` subclass.
 
-    Supports reading natively from `.zarr`, `.h5`/`.hdf5`, `.parquet`, `.csv`,
-    `.nc`/`.netcdf`, and `.mat` files, as well as Pandas or Polars DataFrames.
+    Routes file/directory paths by extension across Zarr (``.zarr``), HDF5 (``.h5``,
+    ``.hdf5``), Parquet (``.parquet``), CSV (``.csv``), NetCDF (``.nc``, ``.nc4``,
+    ``.netcdf``), and MATLAB (``.mat``) backends, and wraps in-memory Pandas-style
+    DataFrames exposing ``.columns`` and ``.iloc`` in :class:`DataFrameDataset`.
+
+    ### Usage Example
+    ```python
+    import pandas as pd
+    import flowtangent as ft
+
+    ds = ft.utils.data.load_dataset(pd.DataFrame({"Mach": [0.2, 0.5], "CL": [0.4, 0.45]}))
+    assert "Mach" in ds.full_vars
+    ```
 
     Args:
-        source (Union[str, Path, Any]): A file path or DataFrame object.
-        *args: Additional positional arguments passed to the specific `Dataset` implementation.
-        **kwargs: Additional keyword arguments passed to the specific `Dataset` implementation.
-
-    Raises:
-        ValueError: If instantiated with `None` or an unsupported file extension.
-        TypeError: If the source object is not recognized (e.g. not a path or DataFrame).
+        source (Union[str, Path, Any]): Path to an on-disk dataset archive/file, or an
+            in-memory DataFrame exposing ``columns`` and ``iloc``.
+        *args (Any): Positional arguments forwarded to the resolved :class:`Dataset` subclass.
+        **kwargs (Any): Keyword arguments forwarded to the resolved :class:`Dataset` subclass.
 
     Returns:
-        Dataset: The initialized, type-specific subclass of `ft.Dataset`.
+        Dataset: Concrete format-specific :class:`Dataset` subclass bound to ``source``.
+
+    Raises:
+        ValueError: If ``source`` is ``None`` or carries an unrecognized file extension.
+        TypeError: If ``source`` is neither a path-like object nor a supported DataFrame.
     """
+
     if source is None:
         raise ValueError("ft.Dataset requires a source when instantiated directly.")
 
@@ -1002,12 +1374,48 @@ def load_dataset(source: Union[str, Path, Any], *args, **kwargs) -> Dataset:
 
 
 class MemoryProxy:
-    """A generic proxy layer for tabular formats loaded fully into memory (CSV, MAT, DataFrames)."""
+    """In-memory column proxy for eager tabular backends (CSV, MAT, and DataFrames).
+
+    Exposes dictionary-backed column arrays via attribute lookup, single-row
+    indexing, and a pass-through compute context so eager datasets share the same
+    proxy interface as out-of-core storage backends.
+
+    ### Usage Example
+    ```python
+    import numpy as np
+    from flowtangent.utils.data import MemoryProxy
+
+    proxy = MemoryProxy({"Mach": np.array([0.2, 0.4]), "CL": np.array([0.5, 0.6])})
+    assert proxy.get_row("CL", 1) == 0.6
+    ```
+
+    Args:
+        data_dict (dict[str, Any]): Mapping from column identifiers to 1D or ND arrays
+            aligned along leading row axis ``0``.
+    """
 
     def __init__(self, data_dict: dict):
+        """Initialize the in-memory proxy around ``data_dict``.
+
+        Args:
+            data_dict (dict[str, Any]): Mapping from column identifiers to in-memory arrays.
+        """
+
         self._data = data_dict
 
     def __getattr__(self, name: str):
+        """Retrieve an in-memory column array by variable name.
+
+        Args:
+            name (str): Column identifier; leading-underscore names are rejected.
+
+        Returns:
+            Any: Full column buffer stored under ``name``.
+
+        Raises:
+            AttributeError: If ``name`` starts with ``_`` or is absent from ``_data``.
+        """
+
         if name.startswith("_"):
             raise AttributeError
         if name in self._data:
@@ -1015,28 +1423,96 @@ class MemoryProxy:
         raise AttributeError(f"MemoryProxy has no attribute '{name}'")
 
     def __dir__(self):
+        """List registered column names for attribute discovery in :class:`Dataset`.
+
+        Returns:
+            list[str]: Column keys stored in ``_data``.
+        """
+
         return list(self._data.keys())
 
     def get_row(self, name: str, idx: int):
+        """Extract a single row entry from an in-memory column buffer.
+
+        Args:
+            name (str): Column identifier to index.
+            idx (int): Zero-based row offset along axis ``0``.
+
+        Returns:
+            Any: Scalar or sub-array slice at ``_data[name][idx]``.
+
+        Raises:
+            AttributeError: If ``name`` is not present in ``_data``.
+            IndexError: If ``idx`` is out of bounds for the target column.
+        """
+
         if name not in self._data:
             raise AttributeError(f"MemoryProxy has no attribute '{name}'")
         return self._data[name][idx]
 
     @contextmanager
     def _compute_engine(self, **kwargs):
+        """Yield the raw in-memory column dictionary as an eager compute context.
+
+        Args:
+            **kwargs (Any): Unused backend options accepted for interface parity.
+
+        Yields:
+            dict[str, Any]: Underlying ``_data`` dictionary of column arrays.
+        """
+
         yield self._data
 
 
 class ParquetProxy:
-    """A lazy-evaluation proxy layer for Parquet files utilizing dynamic column caching."""
+    """Lazy column-caching proxy for Apache Parquet tabular archives.
+
+    Defers disk I/O until individual columns are requested via PyArrow, caches
+    accessed columns in host memory, and exposes a Polars ``LazyFrame`` scan for
+    out-of-core derived-variable expressions.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import ParquetProxy
+
+    # proxy = ParquetProxy("runs.parquet", columns=["Re", "CL", "CD"])
+    # cl_val = proxy.get_row("CL", 0)
+    ```
+
+    Args:
+        file_path (str | Path): Path to the on-disk ``.parquet`` file.
+        columns (list[str]): Ordered schema column names exposed by the file.
+    """
 
     def __init__(self, file_path: str | Path, columns: list):
+        """Bind a Parquet file path and initialize an empty PyArrow column cache.
+
+        Args:
+            file_path (str | Path): Path to the on-disk ``.parquet`` file.
+            columns (list[str]): Column names available in the Parquet schema.
+        """
+
         self._file_path = file_path
         self._columns = columns
         # Cache to store columns as they are requested
         self._column_cache = {}
 
     def get_row(self, name: str, idx: int):
+        """Read a single Python scalar/value at ``idx``, caching the PyArrow column on first access.
+
+        Args:
+            name (str): Parquet column name to query.
+            idx (int): Zero-based row index.
+
+        Returns:
+            Any: Deserialized Python value via ``pyarrow.Scalar.as_py()``.
+
+        Raises:
+            AttributeError: If ``name`` is not listed in ``_columns``.
+            IndexError: If ``idx`` falls outside the column bounds.
+            OSError: If PyArrow fails to read ``_file_path``.
+        """
+
         if name not in self._columns:
             raise AttributeError(f"ParquetProxy has no column '{name}'")
 
@@ -1048,6 +1524,19 @@ class ParquetProxy:
         return self._column_cache[name][idx].as_py()
 
     def __getattr__(self, name: str):
+        """Load (or fetch from cache) a Parquet column as a contiguous NumPy array.
+
+        Args:
+            name (str): Parquet column identifier; leading-underscore names are rejected.
+
+        Returns:
+            np.ndarray: Materialized 1D or ND NumPy column buffer.
+
+        Raises:
+            AttributeError: If ``name`` starts with ``_`` or is not in ``_columns``.
+            OSError: If PyArrow fails to read ``_file_path``.
+        """
+
         if name.startswith("_"):
             raise AttributeError
         if name in self._columns:
@@ -1058,26 +1547,84 @@ class ParquetProxy:
         raise AttributeError(f"ParquetProxy has no column '{name}'")
 
     def __dir__(self):
+        """Return available Parquet column names for dataset schema discovery.
+
+        Returns:
+            list[str]: Registered column names from ``_columns``.
+        """
+
         return self._columns
 
     @contextmanager
     def _compute_engine(self, **kwargs):
+        """Open a lazy Polars Parquet scan for out-of-core column derivations.
+
+        Args:
+            **kwargs (Any): Unused backend options accepted for interface parity.
+
+        Yields:
+            pl.LazyFrame: Lazy Polars query handle over ``_file_path``.
+        """
+
         df = pl.scan_parquet(self._file_path)
         yield df
 
 
 class ZarrGroupProxy:
-    """Lazy evaluation proxy for chunked arrays within Zarr storage architectures."""
+    """Lazy hierarchical proxy for chunked arrays and subgroups inside a Zarr store.
+
+    Resolves nested Zarr groups recursively into child :class:`ZarrGroupProxy` views,
+    reads only touched chunks during single-row indexing, and wraps arrays in
+    axis-0-chunked Dask handles for out-of-core expressions.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import ZarrGroupProxy
+
+    # proxy = ZarrGroupProxy("muiuc_4d.zarr")
+    # row0 = proxy.get_row("foil_name", 0)
+    ```
+
+    Args:
+        zarr_path (str): Root path to the on-disk ``.zarr`` directory store.
+        group_path (str): Relative slash-delimited subgroup path inside the store.
+            Defaults to ``""`` (root group).
+    """
 
     def __init__(self, zarr_path: str, group_path: str = ""):
+        """Bind a read-only Zarr store path and optional subgroup prefix.
+
+        Args:
+            zarr_path (str): Root path to the on-disk ``.zarr`` store.
+            group_path (str): Relative subgroup path within the store. Defaults to ``""``.
+        """
+
         self._zarr_path = zarr_path
         self._group_path = group_path
 
     def _get_zarr_obj(self):
+        """Open the root Zarr group in read-only mode and navigate to ``_group_path``.
+
+        Returns:
+            zarr.Group: Active Zarr group handle.
+        """
+
         root = zarr.open_group(self._zarr_path, mode="r")
         return root[self._group_path] if self._group_path else root
 
     def __getattr__(self, name: str):
+        """Resolve a child Zarr array handle or nested :class:`ZarrGroupProxy`.
+
+        Args:
+            name (str): Array or subgroup key within the current Zarr group.
+
+        Returns:
+            Any: ``zarr.Array`` leaf handle or nested :class:`ZarrGroupProxy` instance.
+
+        Raises:
+            AttributeError: If ``name`` starts with ``_`` or does not exist in the group.
+        """
+
         if name.startswith("_"):
             raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
 
@@ -1093,9 +1640,29 @@ class ZarrGroupProxy:
         return target
 
     def __dir__(self):
+        """List member array and subgroup keys inside the current Zarr group.
+
+        Returns:
+            list[str]: Keys available at ``_group_path``.
+        """
+
         return list(self._get_zarr_obj().keys())
 
     def get_row(self, name: str, idx: int):
+        """Slice a single row ``idx`` from Zarr array ``name``, reading only touched chunks.
+
+        Args:
+            name (str): Array key within the current Zarr group.
+            idx (int): Zero-based row index along axis ``0``.
+
+        Returns:
+            Any: Materialized scalar or ND slice for row ``idx``.
+
+        Raises:
+            AttributeError: If ``name`` is not present in the Zarr group.
+            IndexError: If ``idx`` is out of bounds for the Zarr array.
+        """
+
         obj = self._get_zarr_obj()
         if name not in obj:
             raise AttributeError(f"Zarr group '{self._group_path or 'root'}' has no array '{name}'.")
@@ -1104,6 +1671,19 @@ class ZarrGroupProxy:
 
     @contextmanager
     def _compute_engine(self, chunk_size: int = 1000, **kwargs):
+        """Yield a dictionary of Dask arrays backed by the group's Zarr arrays.
+
+        Chunks each array along axis ``0`` with ``chunk_size`` while keeping trailing
+        dimensions contiguous.
+
+        Args:
+            chunk_size (int): Leading-axis Dask chunk length. Defaults to ``1000``.
+            **kwargs (Any): Unused backend options accepted for interface parity.
+
+        Yields:
+            dict[str, da.Array]: Mapping from Zarr array names to lazy Dask arrays.
+        """
+
         obj = self._get_zarr_obj()
         arrays = {}
 
@@ -1118,16 +1698,64 @@ class ZarrGroupProxy:
 
 
 class HDF5GroupProxy:
-    """Lazy evaluation proxy for arrays within HDF5 files."""
+    """Lazy hierarchical proxy for datasets and subgroups within an HDF5 archive.
+
+    Opens ``h5py.File`` handles contextually for metadata discovery, single-row reads,
+    and Dask-backed out-of-core compute sessions. Note that accessing a dataset handle
+    directly via ``__getattr__`` returns the ``h5py.Dataset`` created inside a short-lived
+    context, so downstream consumers should prefer :meth:`get_row` or :meth:`_compute_engine`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import HDF5GroupProxy
+
+    # proxy = HDF5GroupProxy("archive.h5", group_path="polars")
+    # sample = proxy.get_row("CL", 0)
+    ```
+
+    Args:
+        file_path (str | Path): Path to the on-disk ``.h5`` or ``.hdf5`` file.
+        group_path (str): Slash-delimited subgroup path inside the HDF5 hierarchy.
+            Defaults to ``""`` (root group).
+    """
 
     def __init__(self, file_path: str | Path, group_path: str = ""):
+        """Bind an HDF5 file path and optional internal group path.
+
+        Args:
+            file_path (str | Path): Path to the ``.h5`` / ``.hdf5`` file.
+            group_path (str): Internal subgroup path. Defaults to ``""``.
+        """
+
         self._file_path = str(file_path)
         self._group_path = group_path
 
     def _get_obj(self, f):
+        """Resolve ``_group_path`` inside an open ``h5py.File`` handle.
+
+        Args:
+            f (h5py.File): Open read-only HDF5 file handle.
+
+        Returns:
+            h5py.Group | h5py.File: Target HDF5 group object.
+        """
+
         return f[self._group_path] if self._group_path else f
 
     def __getattr__(self, name: str):
+        """Resolve a nested :class:`HDF5GroupProxy` or ``h5py.Dataset`` member.
+
+        Args:
+            name (str): Subgroup or dataset key inside the current HDF5 group.
+
+        Returns:
+            Any: Nested :class:`HDF5GroupProxy` for subgroups or ``h5py.Dataset`` handle.
+
+        Raises:
+            AttributeError: If ``name`` starts with ``_`` or is absent from the group.
+            OSError: If ``h5py`` cannot open ``_file_path``.
+        """
+
         if name.startswith("_"):
             raise AttributeError
 
@@ -1145,11 +1773,32 @@ class HDF5GroupProxy:
                 return target
 
     def __dir__(self):
+        """List subgroup and dataset keys available in the active HDF5 group.
+
+        Returns:
+            list[str]: Member keys inside ``_group_path``.
+        """
+
         with h5py.File(self._file_path, "r") as f:
             group = self._get_obj(f)
             return list(group.keys())
 
     def get_row(self, name: str, idx: int):
+        """Read a single row ``idx`` from HDF5 dataset ``name`` within a scoped file handle.
+
+        Args:
+            name (str): Dataset key inside the active HDF5 group.
+            idx (int): Zero-based row offset along axis ``0``.
+
+        Returns:
+            Any: Materialized NumPy scalar or slice at ``idx``.
+
+        Raises:
+            AttributeError: If ``name`` is not present in the active group.
+            ValueError: If ``idx`` is invalid for ``h5py`` hyperslab selection.
+            OSError: If ``h5py`` fails to read ``_file_path``.
+        """
+
         with h5py.File(self._file_path, "r") as f:
             group = self._get_obj(f)
             if name not in group:
@@ -1159,6 +1808,16 @@ class HDF5GroupProxy:
 
     @contextmanager
     def _compute_engine(self, chunk_size: int = 1000, **kwargs):
+        """Open ``_file_path`` for the duration of a Dask out-of-core compute block.
+
+        Args:
+            chunk_size (int): Leading-axis Dask chunk length. Defaults to ``1000``.
+            **kwargs (Any): Unused backend options accepted for interface parity.
+
+        Yields:
+            dict[str, da.Array]: Mapping from dataset names to Dask arrays backed by the open HDF5 handle.
+        """
+
         with h5py.File(self._file_path, "r") as f:
             group = self._get_obj(f)
             arrays = {}
@@ -1170,13 +1829,51 @@ class HDF5GroupProxy:
 
 
 class NetCDFGroupProxy:
-    """Lazy evaluation proxy for arrays within NetCDF4 files."""
+    """Lazy hierarchical proxy for variables and subgroups inside a NetCDF4 archive.
+
+    Scopes ``netCDF4.Dataset`` handles around row reads and Dask compute contexts
+    while supporting nested NetCDF4 group traversal via child :class:`NetCDFGroupProxy`
+    instances.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import NetCDFGroupProxy
+
+    # proxy = NetCDFGroupProxy("atmosphere.nc")
+    # temp0 = proxy.get_row("temperature", 0)
+    ```
+
+    Args:
+        file_path (str | Path): Path to the on-disk ``.nc`` / ``.nc4`` file.
+        group_path (str): Slash-delimited subgroup path inside the NetCDF4 file.
+            Defaults to ``""`` (root dataset).
+    """
 
     def __init__(self, file_path: str | Path, group_path: str = ""):
+        """Bind a NetCDF4 file path and optional internal subgroup path.
+
+        Args:
+            file_path (str | Path): Path to the NetCDF4 file.
+            group_path (str): Internal subgroup path. Defaults to ``""``.
+        """
+
         self._file_path = file_path
         self._group_path = group_path
 
     def __getattr__(self, name: str):
+        """Resolve a child :class:`NetCDFGroupProxy` or ``netCDF4.Variable`` entry.
+
+        Args:
+            name (str): Subgroup or variable name within the active NetCDF4 group.
+
+        Returns:
+            Any: Nested :class:`NetCDFGroupProxy` or ``netCDF4.Variable`` handle.
+
+        Raises:
+            AttributeError: If ``name`` starts with ``_`` or is neither a group nor a variable.
+            OSError: If ``netCDF4`` cannot open ``_file_path``.
+        """
+
         if name.startswith("_"):
             raise AttributeError
 
@@ -1191,11 +1888,32 @@ class NetCDFGroupProxy:
             raise AttributeError
 
     def __dir__(self):
+        """List subgroup and variable identifiers in the active NetCDF4 group.
+
+        Returns:
+            list[str]: Combined subgroup and variable keys.
+        """
+
         with nc.Dataset(self._file_path, "r") as ds:
             grp = ds[self._group_path] if self._group_path else ds
             return list(grp.groups.keys()) + list(grp.variables.keys())
 
     def get_row(self, name: str, idx: int):
+        """Read a single slice ``idx`` from NetCDF4 variable ``name``.
+
+        Args:
+            name (str): Variable identifier inside the active NetCDF4 group.
+            idx (int): Zero-based row index along axis ``0``.
+
+        Returns:
+            Any: Materialized scalar or array slice at ``idx``.
+
+        Raises:
+            AttributeError: If ``name`` is not in ``grp.variables``.
+            IndexError: If ``idx`` is out of bounds for the NetCDF4 variable.
+            OSError: If ``netCDF4`` fails to read ``_file_path``.
+        """
+
         with nc.Dataset(self._file_path, "r") as ds:
             grp = ds[self._group_path] if self._group_path else ds
             if name not in grp.variables:
@@ -1205,6 +1923,16 @@ class NetCDFGroupProxy:
 
     @contextmanager
     def _compute_engine(self, chunk_size: int = 1000, **kwargs):
+        """Open ``_file_path`` and yield axis-0-chunked Dask arrays over its variables.
+
+        Args:
+            chunk_size (int): Leading-axis Dask chunk length. Defaults to ``1000``.
+            **kwargs (Any): Unused backend options accepted for interface parity.
+
+        Yields:
+            dict[str, da.Array]: Mapping from NetCDF4 variable names to lazy Dask arrays.
+        """
+
         with nc.Dataset(self._file_path, "r") as ds:
             grp = ds[self._group_path] if self._group_path else ds
             arrays = {}
@@ -1215,9 +1943,45 @@ class NetCDFGroupProxy:
 
 
 class XArrayProxy:
-    """Lazy evaluation proxy utilizing Xarray for labeled N-dimensional coordinates."""
+    """Labeled N-dimensional Xarray proxy with coordinate-label flattening and virtual stacking.
+
+    Exposes both macro ``xarray.Dataset`` data variables (e.g., ``polar_data``,
+    ``conditions``, ``bend_data``) and individual string-labeled coordinate slices
+    (e.g., ``CL``, ``CD``, ``Re``) as first-class tabular attributes, while supporting
+    zero-copy Cartesian unraveling across multiple dimensions via :meth:`create_stacked_view`.
+
+    ### Process Architecture
+    1. **Variable & label routing:** Map top-level ``data_vars`` directly and map string-valued coordinate labels ``label -> (array_name, dim_name)`` for automatic ``.sel()`` projection.
+    2. **Virtual Cartesian unraveling:** When ``_virtual_stack`` is configured, unravel flat 1D row indices across ``stack_dims`` via ``np.unravel_index`` and slice only the subset of dimensions carried by each target ``DataArray``.
+    3. **Ephemeral Dask compute:** Spin up a fresh Dask-chunked ``xarray.Dataset`` inside :meth:`_compute_engine` and close it deterministically on exit.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import XArrayProxy
+
+    # proxy = XArrayProxy("mUIUC_4D_final.zarr", engine="zarr")
+    # stacked = proxy.create_stacked_view(["run", "alpha"])
+    # cl_val = stacked.get_row("CL", 0)
+    ```
+
+    Attributes:
+        ds (xr.Dataset): Underlying unchunked ``xarray.Dataset`` handle opened with ``chunks=None``.
+
+    Args:
+        file_path (str | Path): Path to the Zarr store, NetCDF file, or Xarray-compatible archive.
+        engine (str): Xarray I/O backend engine identifier. Defaults to ``"zarr"``.
+        **kwargs (Any): Additional keyword arguments forwarded to ``xr.open_dataset``.
+    """
 
     def __init__(self, file_path: str | Path, engine: str = "zarr", **kwargs):
+        """Open ``file_path`` via Xarray and build the coordinate-to-variable routing table.
+
+        Args:
+            file_path (str | Path): Path to the Zarr store or Xarray-compatible archive.
+            engine (str): Xarray backend engine name. Defaults to ``"zarr"``.
+            **kwargs (Any): Additional keyword arguments forwarded to ``xr.open_dataset``.
+        """
+
         self._file_path = file_path
         self._engine = engine
         self._kwargs = kwargs
@@ -1243,6 +2007,18 @@ class XArrayProxy:
                             self._var_map[str(label)] = (var_name, dim)
 
     def __getattr__(self, name: str):
+        """Resolve a top-level ``DataArray`` or coordinate-selected sub-variable slice.
+
+        Args:
+            name (str): Data variable name or string coordinate label (e.g., ``"CL"``).
+
+        Returns:
+            xr.DataArray: Matching top-level ``DataArray`` or ``.sel({dim_name: name})`` view.
+
+        Raises:
+            AttributeError: If ``name`` starts with ``_`` or is absent from ``_var_map``.
+        """
+
         if name.startswith("_"):
             raise AttributeError
 
@@ -1260,9 +2036,32 @@ class XArrayProxy:
         return self.ds[mapping]
 
     def __dir__(self):
+        """List top-level data variables and flattened coordinate labels.
+
+        Returns:
+            list[str]: Discoverable variable and coordinate-slice names.
+        """
+
         return list(self.ds.data_vars.keys()) + list(self._var_map.keys())
 
     def get_row(self, name: str, idx: int | np.ndarray):
+        """Extract scalar or batched values at ``idx``, unraveling virtual stacks when active.
+
+        Supports both 0D scalar row indices and 1D vectorized index arrays, automatically
+        projecting unraveled multi-axis coordinates onto the dimensions present on ``name``.
+
+        Args:
+            name (str): Data variable or flattened coordinate label in ``_var_map``.
+            idx (int | np.ndarray): Scalar integer/0D array index or 1D batch index array.
+
+        Returns:
+            Any: Materialized NumPy scalar or array slice extracted from ``target_array``.
+
+        Raises:
+            AttributeError: If ``name`` is not registered in ``_var_map``.
+            IndexError: If ``idx`` exceeds the stacked or primary dimension size.
+        """
+
         if name not in self._var_map:
             raise AttributeError(f"XArrayProxy has no variable '{name}'")
 
@@ -1314,6 +2113,17 @@ class XArrayProxy:
 
     @contextmanager
     def _compute_engine(self, chunk_size: int = 1000, **kwargs):
+        """Open a temporary Dask-chunked ``xarray.Dataset`` over ``_file_path`` and close on exit.
+
+        Args:
+            chunk_size (int): Chunk length applied along the first data variable's primary dimension.
+                Defaults to ``1000``.
+            **kwargs (Any): Additional keyword arguments merged into ``xr.open_dataset``.
+
+        Yields:
+            xr.Dataset: Dask-backed ``xarray.Dataset`` rechunked along the primary axis.
+        """
+
         # 1. Grab the primary dimension name dynamically to use as the chunking axis
         first_var = list(self.ds.data_vars.values())[0]
         primary_dim = list(first_var.dims)[0]
@@ -1332,6 +2142,13 @@ class XArrayProxy:
             lazy_ds.close()
 
     def _build_var_map(self):
+        """Rebuild ``_var_map`` across coordinates, ``MultiIndex`` levels, and string-labeled features.
+
+        Maps explicit coordinates and ``pandas.MultiIndex`` level names first, then registers
+        ``data_vars`` and string coordinate labels last so physical feature channels win
+        any naming collisions against integer dimension indices.
+        """
+
         self._var_map = {}
 
         # 1. Map explicit dimensions/coordinates first (e.g., the integer indices)
@@ -1358,7 +2175,23 @@ class XArrayProxy:
                             self._var_map[str(label)] = (var_name, dim)
 
     def create_stacked_view(self, stack_dims: list[str]) -> "XArrayProxy":
-        """Creates a new proxy with a virtual Cartesian view using index unraveling."""
+        """Return a shallow-copied proxy configured for virtual Cartesian index unraveling.
+
+        Records ``stack_dims`` and precomputes the Cartesian product length
+        $\\prod_{d \\in \\text{stack\\_dims}} N_d$ without copying or materializing underlying
+        Xarray storage buffers.
+
+        Args:
+            stack_dims (list[str]): Ordered dimension names to flatten into a virtual 1D row axis
+                (e.g., ``["run", "alpha"]``).
+
+        Returns:
+            XArrayProxy: Shallow proxy copy with ``_virtual_stack`` and ``_stacked_len`` populated.
+
+        Raises:
+            KeyError: If any dimension name in ``stack_dims`` is not present in ``self.ds.sizes``.
+        """
+        
         new_proxy = copy.copy(self)
 
         # Store the dimensions we are virtually stacking
@@ -1376,17 +2209,45 @@ class XArrayProxy:
 
 
 class ZarrDataset(Dataset):
-    """Dataset implementation explicitly targeting `.zarr` directories.
+    """Out-of-core ``Dataset`` subclass backed by a flat or hierarchical ``.zarr`` directory store.
+
+    Binds a :class:`ZarrGroupProxy` to enable chunk-level lazy reads, Dask-backed
+    derived-variable evaluation, and zero-copy active-learning overlays without
+    loading the full Zarr store into RAM.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import ZarrDataset
+
+    # ds = ZarrDataset("muiuc_4d.zarr", primary_array="foil_name")
+    # n_runs = len(ds)
+    ```
+
+    Attributes:
+        source (str | Path): Root path to the on-disk ``.zarr`` directory store.
+        proxy (ZarrGroupProxy): Lazy Zarr group proxy managing chunked reads.
 
     Args:
-        source (str): File path to the `.zarr` directory.
-        primary_array (str, optional): The canonical array used to derive dataset row length.
-            Defaults to the first array found in the root if empty.
+        source (str | Path): Directory path to the ``.zarr`` store.
+        primary_array (str): Root array key used to determine axis-0 dataset length;
+            defaults to ``""`` (selects the first key discovered in the Zarr root group).
     """
 
     _len: int
 
     def __init__(self, source: str, primary_array: str = ""):
+        """Open ``source`` in read-only mode, record root length, and bind :class:`ZarrGroupProxy`.
+
+        Args:
+            source (str | Path): Directory path to the ``.zarr`` store.
+            primary_array (str): Canonical array key used to derive ``len(self)``.
+                Defaults to ``""``.
+
+        Raises:
+            KeyError: If ``primary_array`` is specified and absent from the Zarr root.
+            IndexError: If ``primary_array`` is empty and the Zarr root contains no keys.
+        """
+
         object.__setattr__(self, "_virtual_columns", {})
 
         root = zarr.open_group(source, mode="r")
@@ -1398,15 +2259,41 @@ class ZarrDataset(Dataset):
 
 
 class DataFrameDataset(Dataset):
-    """Dataset implementation explicitly targeting in-memory Pandas or Polars DataFrames.
+    """In-memory ``Dataset`` subclass constructed from a numeric Pandas-compatible DataFrame.
+
+    Converts each column of ``df`` into a contiguous ``float32`` NumPy vector inside a
+    :class:`MemoryProxy` for low-latency indexing, filtering, and streaming batch assembly.
+
+    ### Usage Example
+    ```python
+    import pandas as pd
+    from flowtangent.utils.data import DataFrameDataset
+
+    df = pd.DataFrame({"alpha": [0.0, 2.0, 4.0], "CL": [0.1, 0.32, 0.54]})
+    ds = DataFrameDataset(df)
+    assert len(ds) == 3
+    ```
+
+    Attributes:
+        source (str): Static ``"dataframe"`` provenance tag.
+        proxy (MemoryProxy): In-memory column proxy holding ``float32`` column arrays.
 
     Args:
-        df (Any): The DataFrame instance.
+        df (Any): Tabular DataFrame exposing ``.columns`` and ``.to_numpy(dtype=np.float32)``.
     """
 
     _len: int
 
     def __init__(self, df):
+        """Extract ``float32`` column buffers from ``df`` and bind :class:`MemoryProxy`.
+
+        Args:
+            df (Any): Numeric Pandas-style DataFrame instance.
+
+        Raises:
+            ValueError: If ``df`` contains non-numeric columns that cannot cast to ``float32``.
+        """
+
         columns = list(df.columns)
         data_arr = df.to_numpy(dtype=np.float32)
 
@@ -1419,17 +2306,43 @@ class DataFrameDataset(Dataset):
 
 
 class HDF5Dataset(Dataset):
-    """Dataset implementation explicitly targeting `.h5`/`.hdf5` files.
+    """Out-of-core ``Dataset`` subclass backed by an on-disk ``.h5`` or ``.hdf5`` archive.
+
+    Inspects root HDF5 datasets to determine row count at initialization and delegates
+    subsequent row reads and chunked Dask evaluations to :class:`HDF5GroupProxy`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import HDF5Dataset
+
+    # ds = HDF5Dataset("polars.h5", primary_key="CL")
+    ```
+
+    Attributes:
+        source (str | Path): File path to the backing ``.h5`` / ``.hdf5`` archive.
+        proxy (HDF5GroupProxy): Lazy HDF5 group proxy handling scoped file reads.
 
     Args:
-        file_path (str): File path to the `.h5` file.
-        primary_key (str, optional): The canonical array used to derive dataset row length.
-            Defaults to "data" or the first dataset found if "data" is missing.
+        file_path (str | Path): Path to the ``.h5`` or ``.hdf5`` file.
+        primary_key (str): Root ``h5py.Dataset`` name used to determine axis-0 row count;
+            falls back to the first root dataset if absent. Defaults to ``"data"``.
     """
 
     _len: int
 
     def __init__(self, file_path: str | Path, primary_key: str = "data"):
+        """Inspect ``file_path`` for axis-0 length and attach :class:`HDF5GroupProxy`.
+
+        Args:
+            file_path (str | Path): Path to the ``.h5`` or ``.hdf5`` file.
+            primary_key (str): Canonical dataset name used to determine ``len(self)``.
+                Defaults to ``"data"``.
+
+        Raises:
+            KeyError: If no ``h5py.Dataset`` objects exist at the HDF5 root.
+            OSError: If ``file_path`` cannot be opened by ``h5py``.
+        """
+
         with h5py.File(file_path, "r") as f:
             if primary_key not in f:
                 datasets = [k for k in f.keys() if isinstance(f[k], h5py.Dataset)]
@@ -1445,15 +2358,39 @@ class HDF5Dataset(Dataset):
 
 
 class ParquetDataset(Dataset):
-    """Dataset implementation explicitly targeting `.parquet` files.
+    """Lazy column-cached ``Dataset`` subclass targeting Apache ``.parquet`` files.
+
+    Reads schema metadata and row counts via ``pyarrow.parquet.ParquetFile`` without
+    materializing column payloads up front, delegating on-demand column caching and
+    Polars lazy scans to :class:`ParquetProxy`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import ParquetDataset
+
+    # ds = ParquetDataset("sweeps.parquet")
+    ```
+
+    Attributes:
+        source (str | Path): File path to the backing ``.parquet`` archive.
+        proxy (ParquetProxy): On-demand column-caching Parquet proxy.
 
     Args:
-        file_path (str): File path to the `.parquet` file.
+        file_path (str | Path): Path to the on-disk ``.parquet`` file.
     """
 
     _len: int
 
     def __init__(self, file_path: str | Path):
+        """Read Parquet footer metadata and bind :class:`ParquetProxy`.
+
+        Args:
+            file_path (str | Path): Path to the ``.parquet`` file.
+
+        Raises:
+            OSError: If ``file_path`` cannot be opened or lacks valid Parquet footer metadata.
+        """
+
         pf = pq.ParquetFile(file_path)
 
         object.__setattr__(self, "_virtual_columns", {})
@@ -1463,43 +2400,105 @@ class ParquetDataset(Dataset):
 
 
 class ArrayDataset(Dataset):
-    """Direct JAX replacement for PyTorch's `TensorDataset`.
+    """In-memory positional array ``Dataset`` analogous to PyTorch's ``TensorDataset``.
 
-    Requires all provided arrays to possess the same length in their first dimension.
-    Does not use the string-based proxy routing of tabular datasets.
+    Wraps a sequence of JAX or NumPy arrays sharing an identical leading sample dimension
+    and exposes them under synthetic ``"x_0"``, ``"x_1"``, ... keys for uniform dictionary
+    collation and proxy compatibility.
+
+    ### Usage Example
+    ```python
+    import jax.numpy as jnp
+    from flowtangent.utils.data import ArrayDataset
+
+    ds = ArrayDataset([jnp.ones((10, 4)), jnp.zeros((10, 1))])
+    sample = ds[0]
+    assert sample["x_0"].shape == (4,)
+    ```
+
+    Attributes:
+        arrays (Sequence[jax.Array | np.ndarray]): Sequence of co-indexed sample arrays.
+        source (str): Static ``"Arrays"`` provenance identifier.
+        proxy (MemoryProxy): In-memory proxy exposing ``x_0``, ``x_1``, ... keys.
 
     Args:
-        *arrays: Positional arguments of matching-length JAX or NumPy arrays.
+        arrays (Sequence[jax.Array | np.ndarray]): Non-empty sequence of arrays sharing the
+            same axis-0 length.
     """
 
     arrays: jax.Array
 
     def __init__(self, arrays):
+        """Validate leading-dimension alignment across ``arrays`` and bind :class:`MemoryProxy`.
+
+        Args:
+            arrays (Sequence[jax.Array | np.ndarray]): Non-empty sequence of arrays with
+                matching ``shape[0]``.
+
+        Raises:
+            AssertionError: If any array's leading dimension differs from ``arrays[0].shape[0]``.
+            IndexError: If ``arrays`` is empty.
+        """
+
         assert all(arrays[0].shape[0] == array.shape[0] for array in arrays), "Size mismatch"
         self.arrays = arrays
         super().__init__(source="Arrays", proxy=MemoryProxy({"x_" + str(idx): arr for idx, arr in enumerate(arrays)}))
 
     def __getitem__(self, index: int | slice) -> dict:
-        """Retrieves an index or slice positionally across all internal arrays."""
+        """Slice ``index`` positionally across every wrapped array.
+
+        Args:
+            index (int | slice): Sample index or axis-0 slice.
+
+        Returns:
+            dict[str, Any]: Dictionary mapping ``"x_0"``, ``"x_1"``, ... to sliced array entries.
+        """
+
         return {"x_" + str(idx): arr[index] for idx, arr in enumerate(self.arrays)}
 
     def __len__(self) -> int:
-        """Returns the shared length of the arrays."""
+        """Return the shared axis-0 sample count across ``arrays``.
+
+        Returns:
+            int: Leading dimension ``arrays[0].shape[0]``.
+        """
+
         return self.arrays[0].shape[0]
 
 
 class CSVDataset(Dataset):
-    """Dataset implementation explicitly targeting `.csv` files.
+    """In-memory ``Dataset`` subclass for comma-separated (``.csv``) tabular files.
 
-    Utilizes PyArrow to swiftly read the CSV into memory.
+    Uses multi-threaded ``pyarrow.csv.read_csv`` parsing to ingest columns directly
+    into contiguous NumPy buffers backed by :class:`MemoryProxy`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import CSVDataset
+
+    # ds = CSVDataset("wind_tunnel_polar.csv")
+    ```
+
+    Attributes:
+        source (str | Path): File path to the source ``.csv`` file.
+        proxy (MemoryProxy): In-memory column proxy populated from the parsed Arrow table.
 
     Args:
-        file_path (str): File path to the `.csv` file.
+        file_path (str | Path): Path to the on-disk ``.csv`` file.
     """
 
     _len: int
 
     def __init__(self, file_path: str | Path):
+        """Parse ``file_path`` via PyArrow CSV reader and populate :class:`MemoryProxy`.
+
+        Args:
+            file_path (str | Path): Path to the ``.csv`` file.
+
+        Raises:
+            OSError: If ``file_path`` cannot be opened or parsed by PyArrow.
+        """
+
         table = pcsv.read_csv(file_path)
         columns = table.column_names
         data_dict = {col: table.column(col).to_numpy() for col in columns}
@@ -1513,17 +2512,44 @@ class CSVDataset(Dataset):
 
 
 class NetCDFDataset(Dataset):
-    """Dataset implementation explicitly targeting `.nc`/`.nc4`/`.netcdf` files.
+    """Out-of-core ``Dataset`` subclass targeting NetCDF (``.nc``, ``.nc4``, ``.netcdf``) files.
+
+    Queries variable dimensions from the root NetCDF4 dataset header and delegates
+    lazy single-row reads and Dask chunked computation to :class:`NetCDFGroupProxy`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import NetCDFDataset
+
+    # ds = NetCDFDataset("cfd_sweep.nc", primary_variable="Mach")
+    ```
+
+    Attributes:
+        source (str | Path): File path to the backing NetCDF archive.
+        proxy (NetCDFGroupProxy): Lazy NetCDF4 variable and group proxy.
 
     Args:
-        file_path (str): File path to the `.nc` file.
-        primary_variable (str, optional): The canonical array used to derive dataset row length.
-            Defaults to the first variable found if empty.
+        file_path (str | Path): Path to the ``.nc`` / ``.nc4`` file.
+        primary_variable (Optional[str]): Variable name used to derive axis-0 dataset length;
+            defaults to ``None`` (uses the first variable in the root group).
     """
 
     _len: int
 
     def __init__(self, file_path: str, primary_variable: str = None):
+        """Inspect ``file_path`` for axis-0 variable length and attach :class:`NetCDFGroupProxy`.
+
+        Args:
+            file_path (str | Path): Path to the NetCDF file.
+            primary_variable (Optional[str]): Canonical variable name used to derive ``len(self)``.
+                Defaults to ``None``.
+
+        Raises:
+            KeyError: If ``primary_variable`` is specified and absent from ``ds.variables``.
+            IndexError: If ``primary_variable`` is ``None`` and the root group has no variables.
+            OSError: If ``netCDF4`` cannot open ``file_path``.
+        """
+
         with nc.Dataset(file_path, "r") as ds:
             vars_list = list(ds.variables.keys())
             primary_variable = primary_variable or vars_list[0]
@@ -1536,19 +2562,46 @@ class NetCDFDataset(Dataset):
 
 
 class MATDataset(Dataset):
-    """Dataset implementation explicitly targeting older `.mat` files.
+    """In-memory ``Dataset`` subclass supporting MATLAB ``.mat`` archives (v5 through v7.3).
 
-    Attempts to load via `scipy.io` first, falling back to HDF5 mechanisms
-    if the `.mat` file was saved in newer formats.
+    ### Process Architecture
+    1. **Legacy MAT ingestion:** Attempt eager loading via ``scipy.io.loadmat`` while stripping ``__header__`` / ``__globals__`` metadata keys.
+    2. **HDF5 v7.3 fallback:** Catch ``NotImplementedError`` on MATLAB v7.3 files and read top-level non-``#`` datasets via ``h5py``.
+    3. **Proxy binding:** Wrap extracted NumPy buffers in :class:`MemoryProxy`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.data import MATDataset
+
+    # ds = MATDataset("flutter_modes.mat", primary_key="q_inf")
+    ```
+
+    Attributes:
+        source (str | Path): File path to the source ``.mat`` archive.
+        proxy (MemoryProxy): In-memory column proxy holding extracted MATLAB arrays.
 
     Args:
-        file_path (str): File path to the `.mat` file.
-        primary_key (str, optional): The canonical array used to derive dataset row length.
+        file_path (str | Path): Path to the ``.mat`` file.
+        primary_key (Optional[str]): Variable key used to derive axis-0 row count;
+            defaults to ``None`` (selects the first non-metadata variable).
     """
 
     _len: int
 
     def __init__(self, file_path: str | Path, primary_key: str = None):
+        """Load MATLAB variables via ``scipy.io`` or ``h5py`` fallback into :class:`MemoryProxy`.
+
+        Args:
+            file_path (str | Path): Path to the ``.mat`` file.
+            primary_key (Optional[str]): Canonical variable key used to derive ``len(self)``.
+                Defaults to ``None``.
+
+        Raises:
+            ValueError: If no non-metadata variables are found in ``file_path``.
+            KeyError: If ``primary_key`` is specified and absent from the loaded variables.
+            OSError: If ``file_path`` cannot be read.
+        """
+
         data_dict = {}
         try:
             mat = sio.loadmat(file_path)
@@ -1572,7 +2625,36 @@ class MATDataset(Dataset):
 
 
 class XArrayDataset(Dataset):
-    """Dataset implementation explicitly targeting datasets with complex dimensional coordinates."""
+    """Labeled N-dimensional ``Dataset`` subclass with virtual Cartesian unraveling and out-of-core hygiene filtering.
+
+    Wraps multi-axis scientific archives (such as ``(run, alpha, polar_var)`` Zarr or
+    NetCDF stores) in an :class:`XArrayProxy`, exposing string-labeled coordinate slices
+    as flat attributes and enabling zero-copy N-D-to-tabular projection via :meth:`to_tabular`.
+
+    ### Process Architecture
+    1. **Labeled store initialization:** Bind :class:`XArrayProxy` using ``engine`` and set initial length from the primary dimension of the first data variable.
+    2. **Virtual tabularization:** Configure Cartesian index unraveling across ``stack_dims`` in :meth:`to_tabular` without duplicating or reshaping on-disk chunks.
+    3. **Out-of-core NaN hygiene:** Stream Dask-chunked validity masks across mixed-dimensionality tensors in :meth:`dropna`, reducing non-row axes and broadcasting across shared row dimensions before flattening into a zero-copy ``filter`` view.
+
+    ### Usage Example
+    ```python
+    import flowtangent as ft
+
+    # xfd = ft.utils.data.XArrayDataset(source="mUIUC_4D_final.zarr")
+    # tabular = xfd.to_tabular(["run", "alpha"]).dropna(["alpha"])
+    ```
+
+    Attributes:
+        source (str | Path): Path to the backing Zarr store, NetCDF file, or Xarray archive.
+        engine (str): Xarray backend engine name (e.g., ``"zarr"`` or ``"netcdf4"``). Defaults to ``"zarr"``.
+        proxy (Optional[XArrayProxy | MemoryProxy]): Active Xarray coordinate-routing proxy.
+
+    Args:
+        source (str | Path): Path to the backing Zarr or NetCDF archive.
+        engine (str): Xarray storage engine identifier. Defaults to ``"zarr"``.
+        proxy (Optional[XArrayProxy | MemoryProxy]): Optional pre-constructed proxy instance.
+            Defaults to ``None``.
+    """
 
     source: str | Path
     engine: str = static_field("zarr")
@@ -1581,6 +2663,8 @@ class XArrayDataset(Dataset):
     _len: int = 0
 
     def __post_init__(self):
+        """Instantiate :class:`XArrayProxy` when omitted and derive initial primary-axis length."""
+
         if self.proxy is None:
             object.__setattr__(self, "proxy", XArrayProxy(self.source, self.engine))
 
@@ -1589,14 +2673,62 @@ class XArrayDataset(Dataset):
         object.__setattr__(self, "_len", self.proxy.ds.sizes[first_dim])
 
     def to_tabular(self, stack_dims: list[str]) -> "XArrayDataset":
-        """Transforms an N-dimensional dataset into a flat, tabular view via virtual indexing."""
+        """Project an N-dimensional archive onto a flat 1D tabular view via virtual index unraveling.
+
+        Configures a stacked :class:`XArrayProxy` over ``stack_dims`` so 1D row indices
+        unravel automatically across Cartesian product dimensions (e.g., ``["run", "alpha"]``)
+        without materializing an Xarray ``MultiIndex`` or copying chunk buffers.
+
+        ### Usage Example
+        ```python
+        # flat_ds = xfd.to_tabular(["run", "alpha"])
+        ```
+
+        Args:
+            stack_dims (list[str]): Ordered dimension names defining the flattened row index.
+
+        Returns:
+            XArrayDataset: New ``XArrayDataset`` PyTree with length equal to $\\prod_{d \\in \\text{stack\\_dims}} N_d$.
+
+        Raises:
+            KeyError: If any dimension in ``stack_dims`` is missing from ``self.proxy.ds.sizes``.
+        """
+
         stacked_proxy = self.proxy.create_stacked_view(stack_dims)
 
-        new_ds = replace(self, proxy=stacked_proxy)
+        new_len = stacked_proxy._stacked_len
+
+        new_ds = replace(self, proxy=stacked_proxy, _indices=jnp.arange(new_len))
         return eqx.tree_at(lambda d: d._len, new_ds, stacked_proxy._stacked_len)
 
     def dropna(self, columns: list[str], chunk_size: int = 10_000, **compute_kwargs) -> "Dataset":
-        """Returns a new Dataset with NaN rows filtered out using the out-of-core compute engine."""
+        """Filter out rows containing ``NaN`` across the parent tensors of ``columns`` out-of-core.
+
+        Evaluates null-checks lazily through ``proxy._compute_engine`` using Dask chunks,
+        reduces across any non-row trailing axes (such as feature or panel dimensions when
+        a coordinate label maps to a parent macro tensor), broadcasts validity masks across
+        shared row dimensions, and returns a zero-copy filtered view.
+
+        ### Usage Example
+        ```python
+        # clean_ds = xfd.to_tabular(["run", "alpha"]).dropna(["alpha"], chunk_size=16384)
+        ```
+
+        Args:
+            columns (list[str]): Data-variable names or flattened coordinate labels whose
+                backing tensors must be completely finite across non-row dimensions.
+            chunk_size (int): Primary-axis Dask chunk size for out-of-core mask evaluation.
+                Defaults to ``10000``.
+            **compute_kwargs (Any): Additional keyword arguments forwarded to
+                ``self.proxy._compute_engine``.
+
+        Returns:
+            Dataset: Filtered ``XArrayDataset`` view retaining only finite rows.
+
+        Raises:
+            KeyError: If a requested column cannot be resolved in the underlying Xarray dataset.
+        """
+
         with self.proxy._compute_engine(chunk_size=chunk_size, **compute_kwargs) as lazy_ds:
             global_valid_mask = None
 
@@ -1649,6 +2781,43 @@ class XArrayDataset(Dataset):
 
 
 def random_split(data: Dataset, lengths: Sequence[int | float], key: jax.Array):
+    """Randomly partition a ``Dataset`` into disjoint filtered views using a JAX PRNG key.
+
+    Generates a pseudorandom index permutation over ``range(len(data))`` via
+    ``jax.random.permutation`` and wraps contiguous index slices in zero-copy
+    :meth:`Dataset.filter` views without duplicating underlying storage buffers.
+
+    ### Process Architecture
+    1. **Index permutation:** Split ``key`` and draw a full index permutation of length ``len(data)``.
+    2. **Partition sizing:** Interpret ``lengths`` as fractional proportions when ``lengths[0]`` is a ``float`` (assigning any truncation remainder to the final split), or validate exact summation against ``len(data)`` for integer counts.
+    3. **View construction:** Slice disjoint index blocks from the permutation and return a tuple of filtered :class:`Dataset` views.
+
+    ### Usage Example
+    ```python
+    import jax
+    import pandas as pd
+    from flowtangent.utils.data import DataFrameDataset, random_split
+
+    ds = DataFrameDataset(pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0, 4.0]}))
+    train_ds, val_ds = random_split(ds, [0.8, 0.2], jax.random.PRNGKey(0))
+    assert len(train_ds) == 4 and len(val_ds) == 1
+    ```
+
+    Args:
+        data (Dataset): Source FlowTangent :class:`Dataset` (or filtered view) to partition.
+        lengths (Sequence[int | float]): Non-empty sequence of exact integer row counts
+            summing to ``len(data)``, or fractional ``float`` proportions in ``[0.0, 1.0]``
+            (typically summing to ``1.0``; the final split absorbs ``len(data) - sum(preceding)``).
+        key (jax.Array): JAX PRNG key array used to derive the index permutation.
+
+    Returns:
+        tuple[Dataset, ...]: Tuple of disjoint row-filtered :class:`Dataset` views matching
+            the order and cardinality of ``lengths``.
+
+    Raises:
+        IndexError: If ``lengths`` is empty.
+        ValueError: If integer ``lengths`` do not sum to ``len(data)``.
+    """
 
     data_length = len(data)
     key, subkey = jax.random.split(key)

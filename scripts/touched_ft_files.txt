@@ -1,0 +1,8 @@
+/home/jordan/dev/flowtangent/src/flowtangent/models/design.py
+/home/jordan/dev/flowtangent/src/flowtangent/models/diagnostics.py
+/home/jordan/dev/flowtangent/src/flowtangent/models/manifolds.py
+/home/jordan/dev/flowtangent/src/flowtangent/plots/airfoils.py
+/home/jordan/dev/flowtangent/src/flowtangent/plots/diagnostics.py
+/home/jordan/dev/flowtangent/src/flowtangent/utils/base.py
+/home/jordan/dev/flowtangent/src/flowtangent/utils/data.py
+/home/jordan/dev/flowtangent/src/flowtangent/utils/math.py

@@ -39,13 +39,14 @@ data = [
     "torch",
     "xarray",
     "zarr",
+    "datasets",
+    "uncertainty_toolbox",
 ]
 # Interactive / static browser export (`pip install "flowtangent[plotly]"`)
 plotly = [
     "kaleido",
     "plotly",
 ]
-uct = ["uncertainty_toolbox"]
 
 # Hardware accelerator extras
 cuda13 = ["jax[cuda13]"]
@@ -56,21 +57,21 @@ rocm7 = ["jax[rocm7-local]"]
 oneapi = ["jax[oneapi]"]
 
 # Convenience meta-extra (`pip install "flowtangent[all]"`)
-all = ["flowtangent[data,plotly,uct]"]
+all = ["flowtangent[data,plotly]"]
 
 [dependency-groups]
 dev = [
-    "flowtangent[data,plotly,uct]",  # Ensures local dev & CI tests can still exercise ft.utils.data
+    "flowtangent[data,plotly]",
     "chex",
     "interrogate",
     "nvidia-ml-py",
-    "om-pycycle",
-    "openmdao",
     "pycycle",
     "pydoclint",
     "pytest",
     "pytest-regressions",
     "ruff",
+    "plotly",
+    "ipywidgets",
 ]
 docs = [
     "griffe",
@@ -194,6 +195,8 @@ ignore-property-decorators = false
 ignore-module = true          # Matches Ruff's ignored D100 (top-of-file module docstrings)
 ignore-nested-functions = true
 ignore-nested-classes = true
+ignore-overloaded-functions = true
+ignore-set-decorators = ["overload", "typing.overload"]
 fail-under = 35               # Adjust upward (e.g. 90) once xfoil-4d triage is complete
 exclude = ["tests", "exp", "scripts", "docs", ".venv"]
 verbose = 1                   # 1 = summary table per file; 2 = exact missing symbol names
