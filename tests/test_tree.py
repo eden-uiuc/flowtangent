@@ -172,17 +172,9 @@ def test_update_slice_changes_only_selected_elements(root):
     np.testing.assert_allclose(root.main_wing.value, [[0, 1, 2], [3, 4, 5]])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="A tuple of updates beginning with (path, integer) is misread as one path/value pair",
-)
-def test_update_tuple_of_scalar_pairs_is_not_a_single_indexed_path(root):
-    changed = update(root, (("counter", 5), ("main_wing.value", jnp.ones((2, 3)))))
-
-    assert changed.counter == 5
-    np.testing.assert_allclose(changed.main_wing.value, np.ones((2, 3)))
-    assert root.counter == 0
+def test_update_ambiguous_nested_tuple_raises_helpful_error(root):
+    with pytest.raises(TypeError, match="parsed as a sequence index"):
+        update(root, (("counter", 5), ("main_wing.value", jnp.ones((2, 3)))))
 
 
 def test_update_can_replace_leaf_with_none(root):
@@ -306,7 +298,7 @@ def test_partition_uses_identity_and_requires_array_like_leaves():
 
 
 def test_inspect_leaves_groups_counts_and_types_at_root(capsys):
-    settings = SimpleNamespace(logging=SimpleNamespace(stream_ouput=True, log_dir=None))
+    settings = SimpleNamespace(logging=SimpleNamespace(stream_output=True, log_dir=None))
 
     assert inspect_leaves({"a": [1, 2], "b": "label"}, {"a": [True, False], "b": False}, settings, depth=0) is None
 
@@ -317,7 +309,7 @@ def test_inspect_leaves_groups_counts_and_types_at_root(capsys):
 
 def test_inspect_leaves_creates_and_overwrites_log_without_stream_output(tmp_path, capsys):
     log_dir = tmp_path / "nested" / "logs"
-    settings = SimpleNamespace(logging=SimpleNamespace(stream_ouput=False, log_dir=log_dir), verbose=True)
+    settings = SimpleNamespace(logging=SimpleNamespace(stream_output=False, log_dir=log_dir), verbose=True)
 
     inspect_leaves({"x": 1}, {"x": True}, settings, tree_name="sample")
     log_path = log_dir / "sample_structure.log"

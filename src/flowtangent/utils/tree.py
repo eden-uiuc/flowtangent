@@ -250,7 +250,18 @@ def update(obj, where_or_updates, val=None, update_static=False, **kwargs):
             raise TypeError("update() requires a lambda, a string path, a TreePath, a tuple, or a sequence.")
 
     # Canonicalize and apply
-    actual_paths = [get_actual_path(obj, p) for p in paths]
+    try:
+        actual_paths = [get_actual_path(obj, p) for p in paths]
+    except TypeError as e:
+        msg = str(e)
+        if "attribute name must be string, not 'int'" in msg or "not subscriptable" in msg:
+            raise TypeError(
+                "Unable to resolve path as specified. "
+                "An integer update value may have been parsed as a sequence index when passing "
+                "multiple updates as nested tuples. Use an explicit `TreePath` "
+                "or separate the update into multiple steps."
+            ) from e
+        raise
 
     static_indices = [i for i, p in enumerate(actual_paths) if _targets_static(obj, p)]
     if static_indices and not update_static:
@@ -785,9 +796,7 @@ def apply_tree_delta(base_tree: Any, delta_indices: list[int], delta_leaves: lis
     import jax.numpy as jnp
     from flowtangent.utils import apply_tree_delta
 
-    updated = apply_tree_delta(
-        {"x": jnp.zeros(2)}, [0], [jnp.ones(2)]
-    )
+    updated = apply_tree_delta({"x": jnp.zeros(2)}, [0], [jnp.ones(2)])
     assert updated["x"].shape == (2,)
     ```
 
@@ -856,14 +865,14 @@ def inspect_leaves(tree: Any, mask: Any, settings: Settings, tree_name: str = "T
     from flowtangent import Settings, update
     from flowtangent.utils import inspect_leaves
 
-    settings = update(Settings(), "logging.stream_ouput", True)
+    settings = update(Settings(), "logging.stream_output", True)
     inspect_leaves({"x": jnp.ones(2)}, {"x": True}, settings)
     ```
 
     Args:
         tree (Any): The PyTree being inspected.
         mask (Any): A matching boolean mask tree denoting which leaves were kept.
-        settings (Settings): `logging.stream_ouput` enables printing;
+        settings (Settings): `logging.stream_output` enables printing;
             `logging.log_dir` enables file output; `verbose` prints the saved path.
         tree_name (str, optional): Root display label and filename prefix for
             `<tree_name>_structure.log`. Defaults to "Tree".
@@ -919,7 +928,7 @@ def inspect_leaves(tree: Any, mask: Any, settings: Settings, tree_name: str = "T
 
     output_text = "\n".join(lines)
 
-    if settings.logging.stream_ouput:
+    if settings.logging.stream_output:
         print("\n" + output_text)
 
     if settings.logging.log_dir is not None:
@@ -952,9 +961,7 @@ def scan_for_invalid_JAX_types(pytree: Any, name: Optional[str] = None) -> None:
     import jax.numpy as jnp
     from flowtangent.utils import scan_for_invalid_JAX_types
 
-    scan_for_invalid_JAX_types(
-        {"x": jnp.ones(2), "label": "example"}
-    )
+    scan_for_invalid_JAX_types({"x": jnp.ones(2), "label": "example"})
     ```
 
     Args:

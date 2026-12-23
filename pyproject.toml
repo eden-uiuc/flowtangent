@@ -39,13 +39,14 @@ data = [
     "torch",
     "xarray",
     "zarr",
+    "datasets",
+    "uncertainty_toolbox",
 ]
 # Interactive / static browser export (`pip install "flowtangent[plotly]"`)
 plotly = [
     "kaleido",
     "plotly",
 ]
-uct = ["uncertainty_toolbox"]
 
 # Hardware accelerator extras
 cuda13 = ["jax[cuda13]"]
@@ -56,21 +57,21 @@ rocm7 = ["jax[rocm7-local]"]
 oneapi = ["jax[oneapi]"]
 
 # Convenience meta-extra (`pip install "flowtangent[all]"`)
-all = ["flowtangent[data,plotly,uct]"]
+all = ["flowtangent[data,plotly]"]
 
 [dependency-groups]
 dev = [
-    "flowtangent[data,plotly,uct]",  # Ensures local dev & CI tests can still exercise ft.utils.data
+    "flowtangent[data,plotly]",
     "chex",
     "interrogate",
     "nvidia-ml-py",
-    "om-pycycle",
-    "openmdao",
     "pycycle",
     "pydoclint",
     "pytest",
     "pytest-regressions",
     "ruff",
+    "plotly",
+    "ipywidgets",
 ]
 docs = [
     "griffe",
@@ -113,6 +114,7 @@ ignore = [
     "D107",     # Skip public class inits - covered by class docstrings
     "D200",     # Allow multiline docstrings that fit on one line
     "D212",     # Allow brief summary on line that follows docstring opening quotes
+    "E501",     # Line lengths handled by ruff.format
     "E731",     # Allow lambda assignments (idiomatic in JAX functional code)
     "E741",     # Allow short math variable names (l, I, O)
     "F722",     # Required for jaxtyping shape annotations like Float[Array, "N D"]
@@ -128,11 +130,9 @@ ignore = [
 quote-style = "double" # Use double quotes for strings
 indent-style = "space" # Indent with 4 spaces
 skip-magic-trailing-comma = false  # Don't auto collapse things on separate lines
-
 line-ending = "auto"
-
 docstring-code-format = true
-docstring-code-line-length = 60
+docstring-code-line-length = 80
 
 [tool.ruff.lint.isort]
 # Import block order
@@ -194,7 +194,9 @@ ignore-property-decorators = false
 ignore-module = true          # Matches Ruff's ignored D100 (top-of-file module docstrings)
 ignore-nested-functions = true
 ignore-nested-classes = true
-fail-under = 35               # Adjust upward (e.g. 90) once xfoil-4d triage is complete
+ignore-overloaded-functions = true
+ignore-set-decorators = ["overload", "typing.overload"]
+fail-under = 40               # Adjust upward over time
 exclude = ["tests", "exp", "scripts", "docs", ".venv"]
 verbose = 1                   # 1 = summary table per file; 2 = exact missing symbol names
 color = true
