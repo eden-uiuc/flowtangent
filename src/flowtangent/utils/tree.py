@@ -250,8 +250,19 @@ def update(obj, where_or_updates, val=None, update_static=False, **kwargs):
             raise TypeError("update() requires a lambda, a string path, a TreePath, a tuple, or a sequence.")
 
     # Canonicalize and apply
-    actual_paths = [get_actual_path(obj, p) for p in paths]
-
+    try:
+        actual_paths = [get_actual_path(obj, p) for p in paths]
+    except TypeError as e:
+        msg = str(e)
+        if "attribute name must be string, not 'int'" in msg or "not subscriptable" in msg:
+            raise TypeError(
+                "Unable to resolve path as specified. "
+                "An integer update value may have been parsed as a sequence index when passing "
+                "multiple updates as nested tuples. Use an explicit `TreePath` "
+                "or separate the update into multiple steps."
+            ) from e
+        raise
+    
     static_indices = [i for i, p in enumerate(actual_paths) if _targets_static(obj, p)]
     if static_indices and not update_static:
         bad_paths = [paths[i] for i in static_indices]

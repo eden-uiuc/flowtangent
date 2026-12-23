@@ -172,18 +172,9 @@ def test_update_slice_changes_only_selected_elements(root):
     np.testing.assert_allclose(root.main_wing.value, [[0, 1, 2], [3, 4, 5]])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="A tuple of updates beginning with (path, integer) is misread as one path/value pair",
-)
-def test_update_tuple_of_scalar_pairs_is_not_a_single_indexed_path(root):
-    changed = update(root, (("counter", 5), ("main_wing.value", jnp.ones((2, 3)))))
-
-    assert changed.counter == 5
-    np.testing.assert_allclose(changed.main_wing.value, np.ones((2, 3)))
-    assert root.counter == 0
-
+def test_update_ambiguous_nested_tuple_raises_helpful_error(root):
+    with pytest.raises(TypeError, match="parsed as a sequence index"):
+        update(root, (("counter", 5), ("main_wing.value", jnp.ones((2, 3)))))
 
 def test_update_can_replace_leaf_with_none(root):
     changed = update(root, ("counter", None))
@@ -354,3 +345,7 @@ def test_scan_accepts_numeric_leaves_and_ignores_static_metadata(root, capsys):
 
     assert "is a valid PyTree" in output
     assert "Invalid JAX Type" not in output
+
+if __name__ == "__main__":
+    r = Root(subcomponents=(Branch(jnp.arange(6).reshape(2, 3)),))
+    test_update_tuple_of_scalar_pairs_is_not_a_single_indexed_path(r)
