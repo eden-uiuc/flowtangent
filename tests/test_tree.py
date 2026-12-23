@@ -298,7 +298,7 @@ def test_partition_uses_identity_and_requires_array_like_leaves():
 
 
 def test_inspect_leaves_groups_counts_and_types_at_root(capsys):
-    settings = SimpleNamespace(logging=SimpleNamespace(stream_ouput=True, log_dir=None))
+    settings = SimpleNamespace(logging=SimpleNamespace(stream_output=True, log_dir=None))
 
     assert inspect_leaves({"a": [1, 2], "b": "label"}, {"a": [True, False], "b": False}, settings, depth=0) is None
 
@@ -309,7 +309,7 @@ def test_inspect_leaves_groups_counts_and_types_at_root(capsys):
 
 def test_inspect_leaves_creates_and_overwrites_log_without_stream_output(tmp_path, capsys):
     log_dir = tmp_path / "nested" / "logs"
-    settings = SimpleNamespace(logging=SimpleNamespace(stream_ouput=False, log_dir=log_dir), verbose=True)
+    settings = SimpleNamespace(logging=SimpleNamespace(stream_output=False, log_dir=log_dir), verbose=True)
 
     inspect_leaves({"x": 1}, {"x": True}, settings, tree_name="sample")
     log_path = log_dir / "sample_structure.log"

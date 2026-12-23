@@ -854,7 +854,7 @@ class LoggingSettings(Module):
 
     ### Process Architecture
     1. **Early exit & handle resolution:** Return immediately when both ``log_dir`` and
-       ``stream_ouput`` are disabled; otherwise resolve the target logger name from the
+       ``stream_output`` are disabled; otherwise resolve the target logger name from the
        explicit ``handle`` argument, ``self.handle``, or ``"flowtangent"``.
     2. **Handler construction:** Attach ``INFO``-level ``StreamHandler`` and/or
        timestamped ``FileHandler`` instances formatted with ``self.format_string``.
@@ -866,7 +866,7 @@ class LoggingSettings(Module):
     ```python
     from flowtangent.utils.io import LoggingSettings
 
-    cfg = LoggingSettings(handle="flowtangent.opt", stream_ouput=True, jax_logging=False)
+    cfg = LoggingSettings(handle="flowtangent.opt", stream_output=True, jax_logging=False)
     cfg.setup_logger()
     ```
 
@@ -879,7 +879,7 @@ class LoggingSettings(Module):
             Defaults to ``"[%(asctime)s] - %(levelname)s - %(message)s"``.
         date_format (str): ``strftime`` pattern used to format log filename timestamps.
             Defaults to ``"%Y-%m-%d %H:%M:%S"``.
-        stream_ouput (bool): Attach a console ``logging.StreamHandler`` at ``INFO`` level
+        stream_output (bool): Attach a console ``logging.StreamHandler`` at ``INFO`` level
             when ``True``. Defaults to ``False``.
         jax_logging (bool): Intercept the ``"jax"`` logger and apply ``JAXCompileFilter``
             across active handlers when ``True``. Defaults to ``False``.
@@ -907,7 +907,7 @@ class LoggingSettings(Module):
         ```python
         from flowtangent.utils.io import LoggingSettings
 
-        LoggingSettings(stream_ouput=True).setup_logger(handle="flowtangent.io")
+        LoggingSettings(stream_output=True).setup_logger(handle="flowtangent.io")
         ```
 
         Args:

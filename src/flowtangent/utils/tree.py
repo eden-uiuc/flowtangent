@@ -865,14 +865,14 @@ def inspect_leaves(tree: Any, mask: Any, settings: Settings, tree_name: str = "T
     from flowtangent import Settings, update
     from flowtangent.utils import inspect_leaves
 
-    settings = update(Settings(), "logging.stream_ouput", True)
+    settings = update(Settings(), "logging.stream_output", True)
     inspect_leaves({"x": jnp.ones(2)}, {"x": True}, settings)
     ```
 
     Args:
         tree (Any): The PyTree being inspected.
         mask (Any): A matching boolean mask tree denoting which leaves were kept.
-        settings (Settings): `logging.stream_ouput` enables printing;
+        settings (Settings): `logging.stream_output` enables printing;
             `logging.log_dir` enables file output; `verbose` prints the saved path.
         tree_name (str, optional): Root display label and filename prefix for
             `<tree_name>_structure.log`. Defaults to "Tree".
