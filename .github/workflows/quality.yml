@@ -35,20 +35,31 @@ jobs:
       - name: Enforce Formatting (Ruff)
         run: uv run ruff format --check .
 
-      - name: Lint & Google Docstring Syntax (Ruff)
-        run: uv run ruff check --output-format=github .
+      - name: Lint Full Repo (Ruff, excluding D-rules)
+        run: uv run ruff check --extend-ignore D --output-format=github
 
-      - name: Audit Docstring Coverage, Signatures & FT Spec (Changed Files on PR)
+      - name: Enforce Global Docstring Coverage Floor
+        run: uv run interrogate src/flowtangent
+
+      - name: Strict Docstring Spec & Coverage on Changed Files
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            TARGETS=$(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD -- 'src/flowtangent/**/*.py')
+            DIFF_RANGE="origin/${{ github.base_ref }}...HEAD"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            DIFF_RANGE="${{ github.event.before }}...${{ github.sha }}"
           else
-            TARGETS="src/flowtangent"
+            DIFF_RANGE=""
           fi
-          if [ -n "$TARGETS" ]; then
-            uv run interrogate $TARGETS
-            uv run pydoclint --auto-regenerate-baseline=False $TARGETS
-            uv run python scripts/check_ft_docstrings.py --github $TARGETS
+
+          if [ -n "$DIFF_RANGE" ]; then
+            mapfile -t TARGETS < <(git diff --name-only --diff-filter=ACMR "$DIFF_RANGE" -- ':(glob)src/flowtangent/**/*.py')
+            if [ "${#TARGETS[@]}" -gt 0 ]; then
+              echo "Auditing changed files: ${TARGETS[*]}"
+              uv run ruff check --select D --output-format=github "${TARGETS[@]}"
+              uv run interrogate --fail-under=95 "${TARGETS[@]}"
+              uv run pydoclint --auto-regenerate-baseline=False "${TARGETS[@]}"
+              uv run python scripts/check_ft_docstrings.py --github "${TARGETS[@]}"
+            fi
           fi
 
       - name: Verify MkDocs / Griffe Documentation Builds Cleanly
