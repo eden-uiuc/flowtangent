@@ -58,7 +58,7 @@ jobs:
               uv run ruff check --select D --output-format=github "${TARGETS[@]}"
               uv run interrogate --fail-under=95 "${TARGETS[@]}"
               uv run pydoclint --auto-regenerate-baseline=False "${TARGETS[@]}"
-              uv run python scripts/check_ft_docstrings.py --github "${TARGETS[@]}"
+              uv run python docs/hooks/check_ft_docstrings.py --github "${TARGETS[@]}"
             fi
           fi
 
