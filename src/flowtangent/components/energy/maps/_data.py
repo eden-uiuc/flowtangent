@@ -28,8 +28,7 @@ def _from_data(data: dict, file_path: Path):
 
 @lru_cache(maxsize=None)
 def load_map(name: str):
-    """Helper that does the disk I/O, safely cached, and routes by type.
-    """
+    """Helper that does the disk I/O, safely cached, and routes by type."""
     # 1. Try loading as an explicit local file path first
     explicit_path = Path(name)
     if explicit_path.exists():

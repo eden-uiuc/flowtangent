@@ -298,7 +298,7 @@ def _is_non_field_hint(hint: Any) -> bool:
 class ModuleMeta(_EqxModuleMeta):
     """Metaclass for ft.Module that defaults all declard fields to kw_only=True."""
 
-    def __new__(mcs, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):  #noqa: D102
+    def __new__(mcs, name: str, bases: tuple[type, ...], namespace: dict[str, Any], *, kw_only: bool = True, **kwargs):  # noqa: D102
         annotations = _resolve_class_annotations(namespace)
 
         for key, hint in annotations.items():

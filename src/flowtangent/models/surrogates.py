@@ -131,8 +131,7 @@ class SurrogateEvaluation(eqx.Module):
 
 # --- Residual Loader for AdditiveSurrogate ---
 class _ResidualLoader:
-    """Re-iterable loader proxy that subtracts frozen prior surrogates per batch while preserving `loader.dataset` and custom FlowTangent loader attributes.
-    """
+    """Re-iterable loader proxy that subtracts frozen prior surrogates per batch while preserving `loader.dataset` and custom FlowTangent loader attributes."""
 
     def __init__(self, base_loader: Any, fitted_stages: Sequence["Surrogate"]):
         self._base_loader = base_loader

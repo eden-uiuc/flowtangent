@@ -59,7 +59,11 @@ def inputs(*dependencies: str) -> Callable[[Callable], Callable]:
     ```python
     from flowtangent.utils.io import inputs
 
-    @inputs("state.freestream.mach", "system.wing.span", )
+
+    @inputs(
+        "state.freestream.mach",
+        "system.wing.span",
+    )
     def compute_aspect_ratio(state, system, settings):
         return state
     ```
@@ -72,6 +76,7 @@ def inputs(*dependencies: str) -> Callable[[Callable], Callable]:
         Callable[[Callable], Callable]: Decorator attaching ``_inputs = set(dependencies)``
             to the target callable and returning it unchanged.
     """
+
     def decorator(func: Callable):
         func._inputs = set(dependencies)
         return func
@@ -90,6 +95,7 @@ def outputs(*outputs: str) -> Callable[[Callable], Callable]:
     ```python
     from flowtangent.utils.io import outputs
 
+
     @outputs("aero.cl", "aero.cd")
     def update_polars(state):
         return state
@@ -103,6 +109,7 @@ def outputs(*outputs: str) -> Callable[[Callable], Callable]:
         Callable[[Callable], Callable]: Decorator attaching ``_outputs = set(outputs)``
             to the target callable and returning it unchanged.
     """
+
     def decorator(func: Callable):
         func._outputs = set(outputs)
         return func
@@ -132,7 +139,10 @@ def parse_io(io_string: str, var_map: dict | Any) -> set:
     ```python
     from flowtangent.utils.io import parse_io
 
-    paths = parse_io("surfaces.{wing}.{side}.cl:float", {"wing": ["main", "tail"], "side": "left"})
+    paths = parse_io(
+        "surfaces.{wing}.{side}.cl:float",
+        {"wing": ["main", "tail"], "side": "left"},
+    )
     assert paths == {"surfaces.main.left.cl", "surfaces.tail.left.cl"}
     ```
 
@@ -446,8 +456,7 @@ def serialize_node(
 
 
 def _resolve_registered_class(cls_name: str, module_hint: Optional[str] = None) -> type:
-    """Resolves `cls_name` from `FLOWTANGENT_REGISTRY`, lazily importing matching exports from `flowtangent`'s `_LAZY_EXPORTS` hierarchy on demand if not yet loaded.
-    """
+    """Resolves `cls_name` from `FLOWTANGENT_REGISTRY`, lazily importing matching exports from `flowtangent`'s `_LAZY_EXPORTS` hierarchy on demand if not yet loaded."""
     # 0. Fast path: already imported and registered
     cls = FLOWTANGENT_REGISTRY.get(cls_name)
     if cls is not None:
@@ -628,8 +637,7 @@ def save_data(
     safetensors: bool = True,
     compresslevel: int = 2,
 ) -> Path:
-    """Saves FT modules to `.safetensors or gzipped JSON.
-    """
+    """Saves FT modules to `.safetensors or gzipped JSON."""
     file_path = Path(filename)
     # Respect explicit legacy extensions (.json.gz / .gz) if caller didn't rename the path,
     # or auto-append .safetensors when no extension was provided.
@@ -691,8 +699,7 @@ def save_data(
 
 
 def load_data(filename: str | Path, safetensors: Optional[bool] = None) -> Any:
-    """Loads FT modules from `.safetensors` or gzipped JSON.
-    """
+    """Loads FT modules from `.safetensors` or gzipped JSON."""
     file_path = Path(filename).resolve()
     if not file_path.exists() and file_path.suffix == "" and file_path.with_suffix(".safetensors").exists():
         file_path = file_path.with_suffix(".safetensors")
@@ -866,7 +873,9 @@ class LoggingSettings(Module):
     ```python
     from flowtangent.utils.io import LoggingSettings
 
-    cfg = LoggingSettings(handle="flowtangent.opt", stream_output=True, jax_logging=False)
+    cfg = LoggingSettings(
+        handle="flowtangent.opt", stream_output=True, jax_logging=False
+    )
     cfg.setup_logger()
     ```
 
