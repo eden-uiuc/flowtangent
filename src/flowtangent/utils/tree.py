@@ -262,7 +262,7 @@ def update(obj, where_or_updates, val=None, update_static=False, **kwargs):
                 "or separate the update into multiple steps."
             ) from e
         raise
-    
+
     static_indices = [i for i, p in enumerate(actual_paths) if _targets_static(obj, p)]
     if static_indices and not update_static:
         bad_paths = [paths[i] for i in static_indices]

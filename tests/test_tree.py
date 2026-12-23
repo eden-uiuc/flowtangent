@@ -345,7 +345,3 @@ def test_scan_accepts_numeric_leaves_and_ignores_static_metadata(root, capsys):
 
     assert "is a valid PyTree" in output
     assert "Invalid JAX Type" not in output
-
-if __name__ == "__main__":
-    r = Root(subcomponents=(Branch(jnp.arange(6).reshape(2, 3)),))
-    test_update_tuple_of_scalar_pairs_is_not_a_single_indexed_path(r)
