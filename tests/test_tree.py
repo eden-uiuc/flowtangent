@@ -176,6 +176,7 @@ def test_update_ambiguous_nested_tuple_raises_helpful_error(root):
     with pytest.raises(TypeError, match="parsed as a sequence index"):
         update(root, (("counter", 5), ("main_wing.value", jnp.ones((2, 3)))))
 
+
 def test_update_can_replace_leaf_with_none(root):
     changed = update(root, ("counter", None))
 
