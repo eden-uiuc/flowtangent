@@ -48,7 +48,30 @@ except ImportError:
 # ---------------------------------------------------------
 
 
-def inputs(*dependencies: str):
+def inputs(*dependencies: str) -> Callable[[Callable], Callable]:
+    """Annotate a callable with the PyTree path templates it reads as inputs.
+
+    Attaches an ``_inputs`` set directly onto the decorated callable so downstream
+    DAG builders and dependency resolvers can inspect accessed PyTree addresses
+    via :func:`parse_io`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.io import inputs
+
+    @inputs("state.freestream.mach", "system.wing.span", )
+    def compute_aspect_ratio(state, system, settings):
+        return state
+    ```
+
+    Args:
+        *dependencies (str): Variable number of static or format-templated PyTree
+            address strings read by the decorated function.
+
+    Returns:
+        Callable[[Callable], Callable]: Decorator attaching ``_inputs = set(dependencies)``
+            to the target callable and returning it unchanged.
+    """
     def decorator(func: Callable):
         func._inputs = set(dependencies)
         return func
@@ -56,7 +79,30 @@ def inputs(*dependencies: str):
     return decorator
 
 
-def outputs(*outputs: str):
+def outputs(*outputs: str) -> Callable[[Callable], Callable]:
+    """Annotate a callable with the PyTree path templates it writes or mutates.
+
+    Attaches an ``_outputs`` set directly onto the decorated callable so downstream
+    execution graphs can track state mutations and resolve producer-consumer edges
+    via :func:`parse_io`.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.io import outputs
+
+    @outputs("aero.cl", "aero.cd")
+    def update_polars(state):
+        return state
+    ```
+
+    Args:
+        *outputs (str): Variable number of static or format-templated PyTree
+            address strings produced by the decorated function.
+
+    Returns:
+        Callable[[Callable], Callable]: Decorator attaching ``_outputs = set(outputs)``
+            to the target callable and returning it unchanged.
+    """
     def decorator(func: Callable):
         func._outputs = set(outputs)
         return func
@@ -65,6 +111,46 @@ def outputs(*outputs: str):
 
 
 def parse_io(io_string: str, var_map: dict | Any) -> set:
+    """Expand a templated I/O PyTree address string against a context mapping or object.
+
+    Strips optional trailing ``:type`` or metadata suffixes, extracts ``{placeholder}``
+    fields (supporting dotted attribute/zero-arg method chains such as ``{comp.name}``
+    or ``{comp.label()}``), and evaluates the Cartesian product across sequence-valued
+    variables to materialize concrete PyTree path strings.
+
+    ### Process Architecture
+    1. **Prefix & field extraction:** Strip any colon-delimited suffix from ``io_string``
+       and parse format fields via ``string.Formatter``; return ``{io_string}`` early
+       when no placeholders exist.
+    2. **Dotted chain resolution:** Look up each base variable in ``var_map`` (via dict
+       key or attribute), normalize scalars into single-element lists, and traverse any
+       chained attributes or ``()`` zero-argument method calls on each element.
+    3. **Cartesian path expansion:** Form ``itertools.product`` across all resolved
+       placeholder lists and format each combination into a deduplicated set of paths.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.io import parse_io
+
+    paths = parse_io("surfaces.{wing}.{side}.cl:float", {"wing": ["main", "tail"], "side": "left"})
+    assert paths == {"surfaces.main.left.cl", "surfaces.tail.left.cl"}
+    ```
+
+    Args:
+        io_string (str): Static or ``str.format``-templated PyTree path specification,
+            optionally followed by a ``:`` metadata suffix.
+        var_map (dict | Any): Dictionary or object supplying scalar or iterable values
+            for the base placeholder identifiers in ``io_string``.
+
+    Returns:
+        set[str]: Deduplicated set of concrete PyTree path strings after expanding all
+            placeholder combinations.
+
+    Raises:
+        AttributeError: If a dotted attribute or ``()`` method chain on a placeholder
+            cannot be resolved on an element resolved from ``var_map``.
+        TypeError: If a non-scalar base value resolved from ``var_map`` is not iterable.
+    """
     io_parts = io_string.split(":")
     io_string = io_parts[0].strip()
 
@@ -95,8 +181,8 @@ def parse_io(io_string: str, var_map: dict | Any) -> set:
                     else:
                         resolved_item = getattr(resolved_item, attr)
                 resolved_list.append(resolved_item)
-            except AttributeError:
-                raise AttributeError(f"Could not resolve '{'.'.join(attrs)}' on {item}")
+            except AttributeError as e:
+                raise AttributeError(f"Could not resolve '{'.'.join(attrs)}' on {item}") from e
 
         normalized_map[safe_key] = resolved_list
 
@@ -360,8 +446,7 @@ def serialize_node(
 
 
 def _resolve_registered_class(cls_name: str, module_hint: Optional[str] = None) -> type:
-    """
-    Resolves `cls_name` from `FLOWTANGENT_REGISTRY`, lazily importing matching exports from `flowtangent`'s `_LAZY_EXPORTS` hierarchy on demand if not yet loaded.
+    """Resolves `cls_name` from `FLOWTANGENT_REGISTRY`, lazily importing matching exports from `flowtangent`'s `_LAZY_EXPORTS` hierarchy on demand if not yet loaded.
     """
     # 0. Fast path: already imported and registered
     cls = FLOWTANGENT_REGISTRY.get(cls_name)
@@ -543,8 +628,7 @@ def save_data(
     safetensors: bool = True,
     compresslevel: int = 2,
 ) -> Path:
-    """
-    Saves FT modules to `.safetensors or gzipped JSON.
+    """Saves FT modules to `.safetensors or gzipped JSON.
     """
     file_path = Path(filename)
     # Respect explicit legacy extensions (.json.gz / .gz) if caller didn't rename the path,
@@ -607,8 +691,7 @@ def save_data(
 
 
 def load_data(filename: str | Path, safetensors: Optional[bool] = None) -> Any:
-    """
-    Loads FT modules from `.safetensors` or gzipped JSON.
+    """Loads FT modules from `.safetensors` or gzipped JSON.
     """
     file_path = Path(filename).resolve()
     if not file_path.exists() and file_path.suffix == "" and file_path.with_suffix(".safetensors").exists():
@@ -667,15 +750,72 @@ def load_data(filename: str | Path, safetensors: Optional[bool] = None) -> Any:
 
 
 class JAXCompileFilter(logging.Filter):
-    """
-    Filter for only logging a whitelist of particular functions to skip basic primitives/lower level functions.
+    """Filter JAX compilation logs by a function whitelist and truncate verbose PyTree dumps.
+
+    Inspects ``logging.LogRecord`` payloads emitted during JAX JIT tracing, MLIR
+    lowering, and XLA compilation. When ``whitelist`` is configured, drops compilation
+    records whose message does not match ``jit(<entry>)`` for at least one whitelisted
+    name and truncates trailing ``with global shapes and types`` PyTree shape dumps
+    in place while passing non-compilation warnings and errors through unchanged.
+
+    ### Process Architecture
+    1. **Compile-record detection:** Match formatted messages against JAX tracing and
+       XLA compilation keywords; pass non-compilation records immediately.
+    2. **Whitelist gating:** Reject compilation records lacking a ``jit(<name>)`` match
+       when ``self.whitelist`` is provided.
+    3. **PyTree payload truncation:** Shorten ``with global shapes and types`` suffixes
+       to 30 characters and clear ``record.args`` so downstream formatters emit compact
+       single-line summaries.
+
+    ### Usage Example
+    ```python
+    import logging
+    from flowtangent.utils.io import JAXCompileFilter
+
+    log_filter = JAXCompileFilter("jax_compile_filter", whitelist=("solve_step",))
+    logging.getLogger("jax").addFilter(log_filter)
+    ```
+
+    Attributes:
+        name (str): Standard ``logging.Filter`` logger-hierarchy prefix inherited from
+            the base class. Defaults to ``""``.
+        whitelist (Optional[tuple[str, ...]]): Optional tuple of JIT-compiled function
+            names allowed through the filter; permits all compilation records without
+            truncation when ``None``. Defaults to ``None``.
+
+    Args:
+        name (str): Logger name filter prefix passed to ``logging.Filter.__init__``.
+            Defaults to ``""``.
+        whitelist (Optional[tuple[str, ...]]): Function identifiers matched as
+            ``jit(<name>)`` inside JAX compile messages. Defaults to ``None``.
     """
 
-    def __init__(self, name: str = "", whitelist: Optional[tuple[str]] = None) -> None:
+    def __init__(self, name: str = "", whitelist: Optional[tuple[str, ...]] = None) -> None:
+        """Initialize the JAX compilation filter with an optional function whitelist.
+
+        Args:
+            name (str): Logger name prefix passed to ``logging.Filter``. Defaults to ``""``.
+            whitelist (Optional[tuple[str, ...]]): Tuple of whitelisted JIT function names,
+                or ``None`` to allow all compile logs. Defaults to ``None``.
+        """
         super().__init__(name)
         self.whitelist = whitelist
 
-    def filter(self, record):
+    def filter(self, record: logging.LogRecord):
+        """Evaluate whether ``record`` should be emitted and truncate verbose PyTree dumps.
+
+        Args:
+            record (logging.LogRecord): Candidate log record intercepted from a logger or
+                handler; ``record.msg`` and ``record.args`` may be mutated in place when
+                truncating whitelisted PyTree type dumps.
+
+        Returns:
+            bool: ``True`` if the record should be emitted, ``False`` if suppressed by
+                ``self.whitelist``.
+        """
+        if not record.name.startswith("jax"):
+            return True
+
         msg = record.getMessage()
 
         # 1. Identify if this is a compilation/tracing log
@@ -706,17 +846,79 @@ class JAXCompileFilter(logging.Filter):
 
 
 class LoggingSettings(Module):
+    """Static Equinox configuration container for FlowTangent and JAX runtime logging.
+
+    Encapsulates console-stream and timestamped file-handler settings inside an
+    immutable ``Module`` PyTree with static leaves, optionally routing and filtering
+    ``"jax"`` compilation logs through ``JAXCompileFilter``.
+
+    ### Process Architecture
+    1. **Early exit & handle resolution:** Return immediately when both ``log_dir`` and
+       ``stream_ouput`` are disabled; otherwise resolve the target logger name from the
+       explicit ``handle`` argument, ``self.handle``, or ``"flowtangent"``.
+    2. **Handler construction:** Attach ``INFO``-level ``StreamHandler`` and/or
+       timestamped ``FileHandler`` instances formatted with ``self.format_string``.
+    3. **JAX compiler log routing:** When ``jax_logging=True``, isolate the ``"jax"``
+       logger, attach ``JAXCompileFilter`` with ``jax_compile_whitelist``, and match the
+       log level to ``jax.config.jax_log_compiles``.
+
+    ### Usage Example
+    ```python
+    from flowtangent.utils.io import LoggingSettings
+
+    cfg = LoggingSettings(handle="flowtangent.opt", stream_ouput=True, jax_logging=False)
+    cfg.setup_logger()
+    ```
+
+    Attributes:
+        handle (Optional[str]): Default logger namespace passed to ``logging.getLogger``;
+            falls back to ``"flowtangent"`` when ``None``. Defaults to ``None``.
+        log_dir (Optional[str | Path]): Directory path where timestamped ``main_<ts>.log``
+            files are created; disables file logging when ``None``. Defaults to ``None``.
+        format_string (str): Standard ``logging.Formatter`` record template string.
+            Defaults to ``"[%(asctime)s] - %(levelname)s - %(message)s"``.
+        date_format (str): ``strftime`` pattern used to format log filename timestamps.
+            Defaults to ``"%Y-%m-%d %H:%M:%S"``.
+        stream_ouput (bool): Attach a console ``logging.StreamHandler`` at ``INFO`` level
+            when ``True``. Defaults to ``False``.
+        jax_logging (bool): Intercept the ``"jax"`` logger and apply ``JAXCompileFilter``
+            across active handlers when ``True``. Defaults to ``False``.
+        jax_compile_whitelist (Optional[tuple[str]]): Optional tuple of function or module
+            substrings permitted through ``JAXCompileFilter``. Defaults to ``None``.
+    """
+
     handle: Optional[str] = field(None, static=True)
     log_dir: Optional[str | Path] = field(None, static=True)
 
     format_string: str = field("[%(asctime)s] - %(levelname)s - %(message)s", static=True)
     date_format: str = field("%Y-%m-%d %H:%M:%S", static=True)
-    stream_ouput: bool = field(False, static=True)
+    stream_output: bool = field(False, static=True)
     jax_logging: bool = field(False, static=True)
-    jax_compile_whitelist: Optional[tuple[str]] = field(None, static=True)
+    jax_compile_whitelist: Optional[tuple[str, ...]] = field(None, static=True)
 
     def setup_logger(self, handle: Optional[str] = None) -> None:
-        if self.log_dir is None and not self.stream_ouput:
+        """Configure and attach stream/file handlers for FlowTangent and optional JAX logs.
+
+        Creates ``self.log_dir`` on disk if configured, attaches ``INFO``-level handlers
+        to the resolved logger, and wires ``JAXCompileFilter`` onto the ``"jax"`` logger
+        when ``self.jax_logging`` is enabled.
+
+        ### Usage Example
+        ```python
+        from flowtangent.utils.io import LoggingSettings
+
+        LoggingSettings(stream_ouput=True).setup_logger(handle="flowtangent.io")
+        ```
+
+        Args:
+            handle (Optional[str]): Optional logger name overriding ``self.handle`` for
+                this setup call; defaults to ``self.handle`` or ``"flowtangent"`` when
+                both are ``None``. Defaults to ``None``.
+
+        Raises:
+            OSError: If ``self.log_dir`` is set and directory or log-file creation fails.
+        """
+        if self.log_dir is None and not self.stream_output:
             return
         else:
             if handle is None and self.handle is None:
@@ -724,10 +926,15 @@ class LoggingSettings(Module):
             else:
                 log_handle = handle if handle is not None else self.handle
             logger = logging.getLogger(log_handle)
-            formatter = logging.Formatter(self.format_string)
-            handlers = []
+            logger.propagate = False
+            for old_h in list(logger.handlers):
+                logger.removeHandler(old_h)
+                old_h.close()
 
-            if self.stream_ouput:
+            formatter = logging.Formatter(self.format_string, datefmt=self.date_format)
+            handlers: list[logging.Handler] = []
+
+            if self.stream_output:
                 sh = logging.StreamHandler()
                 sh.setLevel(logging.INFO)
                 sh.setFormatter(formatter)
@@ -756,9 +963,6 @@ class LoggingSettings(Module):
                     h.addFilter(j_filter)
                     jl.addHandler(h)
 
-                if getattr(jax.config, "jax_log_compiles", False):
-                    jl.setLevel(logging.INFO)
-                else:
-                    jl.setLevel(logging.WARNING)
+                jl.setLevel(logging.INFO if getattr(jax.config, "jax_log_compiles", False) else logging.WARNING)
 
             return

@@ -928,7 +928,7 @@ def inspect_leaves(tree: Any, mask: Any, settings: Settings, tree_name: str = "T
 
     output_text = "\n".join(lines)
 
-    if settings.logging.stream_ouput:
+    if settings.logging.stream_output:
         print("\n" + output_text)
 
     if settings.logging.log_dir is not None:

@@ -373,11 +373,11 @@ def wall_trust(
     k: float = 5.0,
     **kwargs,
 ) -> jax.Array:
-    """
-    Asymptote-proof epistemic trust barrier in [0.0, 1.0] operating directly on raw `variances`:
-      - Equals 1.0 throughout the dead-zone `sigma <= sigma_max` (`v <= max_variance`).
-      - Smoothly decays to strict 0.0 (`log_trust -> -inf`) at `sigma = (1 + margin) * sigma_max`,
-        creating an infinite restoring barrier BEFORE stationary GP variance plateaus at its prior sill.
+    """Asymptote-proof epistemic trust barrier in [0.0, 1.0] operating directly on raw `variances`.
+
+    - Equals 1.0 throughout the dead-zone `sigma <= sigma_max` (`v <= max_variance`).
+    - Smoothly decays to strict 0.0 (`log_trust -> -inf`) at `sigma = (1 + margin) * sigma_max`,
+      creating an infinite restoring barrier BEFORE stationary GP variance plateaus at its prior sill.
     """
     sigma = jnp.sqrt(jnp.maximum(variances, 1e-12))
     sigma_max = jnp.sqrt(jnp.maximum(max_variance, 1e-12))
@@ -402,11 +402,11 @@ def hinge_trust(
     power: float = 4.0,
     **kwargs,
 ) -> jax.Array:
-    """
-    Dead-zone smooth epistemic barrier in (0.0, 1.0]:
-      - Equals exact 1.0 (`log_trust == 0.0`) inside `sigma <= sqrt(max_variance)`.
-      - Decays as exp(-(excess / (margin * sigma_max))^power) outside:
-        power=4 gives steep quartic pushback for BFGS while staying C^2 finite everywhere for NUTS!
+    """Dead-zone smooth epistemic barrier in (0.0, 1.0].
+
+    - Equals exact 1.0 (`log_trust == 0.0`) inside `sigma <= sqrt(max_variance)`.
+    - Decays as exp(-(excess / (margin * sigma_max))^power) outside:
+      power=4 gives steep quartic pushback for BFGS while staying C^2 finite everywhere for NUTS!
     """
     sigma = jnp.sqrt(jnp.maximum(variances, 1e-12))
     sigma_max = jnp.sqrt(jnp.maximum(max_variance, 1e-12))
@@ -423,8 +423,7 @@ def hinge_trust(
 
 @register_probability_acq("binary_entropy")
 def binary_entropy(p: jax.Array, **kwargs) -> jax.Array:
-    """
-    Seeks maximum confusion. Peaks at p = 0.5, drops to 0 at p = 0.0 or 1.0.
+    """Seeks maximum confusion. Peaks at p = 0.5, drops to 0 at p = 0.0 or 1.0.
     """
     # Safe clipping prevents NaNs from log(0)
     p_safe = jnp.clip(p, 1e-12, 1.0 - 1e-12)
@@ -433,8 +432,7 @@ def binary_entropy(p: jax.Array, **kwargs) -> jax.Array:
 
 @register_probability_acq("margin_seeking")
 def margin_seeking(p: jax.Array, target_p: float = 0.95, **kwargs) -> jax.Array:
-    """
-    Seeks a specific probability threshold (e.g., finding the exact 95% confidence boundary).
+    """Seeks a specific probability threshold (e.g., finding the exact 95% confidence boundary).
     """
     # Negative squared error (maximizing this drives p towards target_p)
     return -((p - target_p) ** 2)

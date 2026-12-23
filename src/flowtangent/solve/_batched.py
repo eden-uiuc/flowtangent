@@ -306,8 +306,8 @@ class ShardManager:
 
 
 class ShardedDatasetGenerator:
-    """
-    Orchestrates batched runs for any FlowTangent BatchProcess.
+    """Orchestrates batched runs for any FlowTangent BatchProcess.
+
     Slices total design space into manageable shards, executes them locally,
     and offloads them to medium-term storage.
     """

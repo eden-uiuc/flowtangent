@@ -131,8 +131,7 @@ class SurrogateEvaluation(eqx.Module):
 
 # --- Residual Loader for AdditiveSurrogate ---
 class _ResidualLoader:
-    """Re-iterable loader proxy that subtracts frozen prior surrogates per batch
-    while preserving `loader.dataset` and custom FlowTangent loader attributes.
+    """Re-iterable loader proxy that subtracts frozen prior surrogates per batch while preserving `loader.dataset` and custom FlowTangent loader attributes.
     """
 
     def __init__(self, base_loader: Any, fitted_stages: Sequence["Surrogate"]):
@@ -666,9 +665,7 @@ class PolynomialChaos(Surrogate):
         max_degree: int,
         q_norm: float,
     ) -> tuple[np.ndarray, np.ndarray]:
-        r"""
-        Determines which feature combinations to keep based on hyberbolic truncation with max degree
-        $p$ and truncation factor $q$.
+        r"""Determines which feature combinations to keep based on hyberbolic truncation with max degree $p$ and truncation factor $q$.
 
         ### Mathematical Formulation
         $\left(\sum_{i=1}^{d}{\alpha_i^q}\right)^{1/q}\leq p \quad \text{for}\; 0 < q \leq 1 $.
@@ -1197,8 +1194,8 @@ class SVGPR(Surrogate):
         data,
         noise_std_norm: float = 0.20,
     ):
-        """
-        Single-pass streaming Titsias closed-form variational solve for fixed Z and kernel.
+        """Single-pass streaming Titsias closed-form variational solve for fixed Z and kernel.
+
         Returns a new SVGPR instance as a fast accuracy benchmark (do NOT use to warm-start SGD).
         """
         M = self._inducing_points.shape[0]

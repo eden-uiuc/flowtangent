@@ -1,5 +1,4 @@
-"""
-Units.py.
+"""Units.py.
 
 A pure-float SI unit conversion module.
 Usage:
