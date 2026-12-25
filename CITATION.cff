@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+title: "FlowTangent: End-to-End Differentiable Multidisciplinary Design Optimization in JAX"
+message: "If you use FlowTangent in your research, please cite it using the metadata from this file."
+type: software
+version: 0.4.0
+date-released: "2026-12-25"
+license: AGPL-3.0-only
+repository-code: "https://github.com/eden-uiuc/flowtangent"
+url: "https://github.com/eden-uiuc/flowtangent"
+abstract: >-
+  FlowTangent is a multidisciplinary design optimization (MDO), surrogate
+  modeling, and Bayesian inverse-design framework built on JAX and Equinox.
+  It represents coupled engineering systems directly as immutable, functional
+  PyTrees for end-to-end forward- and reverse-mode automatic differentiation
+  without explicit state-residual Jacobian assembly, while providing
+  constraint-compiled latent bijectors, variance-aware probabilistic
+  surrogates, BlackJAX NUTS inverse-design sampling, and out-of-core
+  scientific dataset proxies.
+authors:
+  - family-names: "Smart"
+    given-names: "Jordan"
+    affiliation: "University of Illinois, Urbana-Champaign"
+    orcid: "https://orcid.org/0000-0001-7427-976X"
+  - family-names: "Kwak"
+    given-names: "James"
+    affiliation: "University of Illinois, Urbana-Champaign"
+keywords:
+  - multidisciplinary design optimization
+  - automatic differentiation
+  - JAX
+  - Equinox
+  - surrogate modeling
+  - Bayesian inverse design
+  - aerodynamics

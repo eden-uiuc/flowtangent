@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 240" width="100%" height="100%">
+  <defs>
+    <style>
+      .wordmark-mono-dark {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
+        font-weight: 600;
+        font-size: 88px;
+        letter-spacing: -1.5px;
+        fill: #1A1E24;
+      }
+    </style>
+  </defs>
+
+  <g id="flowtangent-emblem-mono-dark">
+    <!-- Arc rendered with 35% opacity -->
+    <path 
+      d="M 370,42 C 290,75 220,128 172,210 L 210,210 C 248,145 305,96 370,42 Z" 
+      fill="#1A1E24" 
+      opacity="0.35" 
+    />
+    <path 
+      d="M 45,178 L 45,148 L 370,42 L 340,52 C 265,82 170,128 45,178 Z" 
+      fill="#1A1E24" 
+    />
+  </g>
+
+  <text x="420" y="152" class="wordmark-mono-dark">FlowTangent</text>
+</svg>

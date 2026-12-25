@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="100%" height="100%">
+  <g transform="translate(10, 80)">
+    <!-- Arc Sweep -->
+    <path 
+      d="M 370,42 C 290,75 220,128 172,210 L 210,210 C 248,145 305,96 370,42 Z" 
+      fill="#415670" 
+    />
+    <!-- Tangent Ray -->
+    <path 
+      d="M 45,178 L 45,148 L 370,42 L 340,52 C 265,82 170,128 45,178 Z" 
+      fill="#0CDFD9" 
+    />
+  </g>
+</svg>

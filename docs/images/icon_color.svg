@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="100%" height="100%">
+  <!-- Slanted F Stem & Cap -->
+  <polygon points="21,12 38,12 36,17 25,17 19,41 14,41" fill="#415670" />
+  
+  <!-- Slanted T Stem -->
+  <polygon points="34,28 39,28 32,56 27,56" fill="#415670" />
+  
+  <!-- Shared Tangent Crossbar & Arrowhead -->
+  <g fill="#0CDFD9">
+    <!-- Horizontal Crossbar -->
+    <polygon points="10,28 46,28 47,33 10,33" />
+    <!-- Dynamic Arrow Head -->
+    <polygon points="43,21 58,30.5 43,40 45.5,30.5" />
+  </g>
+</svg>
