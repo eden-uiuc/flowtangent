@@ -65,7 +65,7 @@ import jax
 import jax.numpy as jnp
 
 
-class CustomWingSection(ft.Module):  # or ft.Module
+class CustomWingSection(ft.Module):
     foil: ft.airfoils.Airfoil
     chord: jax.Array
     spar_depth_ratio: jax.Array
