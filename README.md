@@ -77,6 +77,7 @@ section = CustomWingSection(
     spar_depth_ratio=jnp.asarray(0.85),
 )
 
+
 # Differentiate an engineering metric w.r.t. EVERY continuous leaf in the PyTree at once
 @eqx.filter_jit
 @eqx.filter_grad
@@ -98,11 +99,15 @@ import pandas as pd
 import flowtangent as ft
 from flowtangent.utils.data import load_dataset
 
-ds = load_dataset(pd.DataFrame({
-    "alpha": jnp.linspace(-2.0, 10.0, 64),
-    "CL": 0.11 * jnp.linspace(-2.0, 10.0, 64) + 0.2,
-    "CD": 0.006 + 0.0004 * (jnp.linspace(-2.0, 10.0, 64) ** 2),
-}))
+ds = load_dataset(
+    pd.DataFrame(
+        {
+            "alpha": jnp.linspace(-2.0, 10.0, 64),
+            "CL": 0.11 * jnp.linspace(-2.0, 10.0, 64) + 0.2,
+            "CD": 0.006 + 0.0004 * (jnp.linspace(-2.0, 10.0, 64) ** 2),
+        }
+    )
+)
 
 params = (
     ft.Parameter(name="alpha"),
@@ -115,8 +120,7 @@ reqs = (
 )
 
 # Assemble a DesignSpace (deterministic) or ActiveSpace (probabilistic UQ / MCMC)
-space = ft.DesignSpace(dataset=ds, parameters=params, requirements=reqs,
-                       manifold=manifold, surrogate=surrogate)
+space = ft.DesignSpace(dataset=ds, parameters=params, requirements=reqs, manifold=manifold, surrogate=surrogate)
 sol = space.optimize(lambda preds, z, d: d["CD"] / d["CL"])
 ```
 
